@@ -1,14 +1,19 @@
 import os
 from datetime import datetime, timezone
+from functools import lru_cache
 from sqlalchemy import text
 from saga.db import transaction
 from saga.domain import Event
 
 
-def publish_batch(service, tenant, limit=50):
+@lru_cache(maxsize=1)
+def producer_for(bootstrap):
     from confluent_kafka import Producer
-    producer = Producer({'bootstrap.servers': os.environ['KAFKA_BOOTSTRAP_SERVERS'],
-                         'enable.idempotence': True, 'message.timeout.ms': 10000})
+    return Producer({"bootstrap.servers":bootstrap,"enable.idempotence":True,"message.timeout.ms":10000})
+
+
+def publish_batch(service, tenant, limit=50):
+    producer = producer_for(os.environ["KAFKA_BOOTSTRAP_SERVERS"])
     with transaction(service, tenant) as db:
         rows = db.execute(text('SELECT id,body FROM outbox WHERE tenant_id=:t AND sent_at IS NULL ORDER BY created_at LIMIT :n FOR UPDATE SKIP LOCKED'), {'t':tenant,'n':limit}).mappings().all()
         for row in rows:

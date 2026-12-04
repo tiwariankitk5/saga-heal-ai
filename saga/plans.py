@@ -84,6 +84,10 @@ def approve(tenant: UUID, plan_id: UUID, plan_hash: str, claims=Depends(identity
                                   "ON CONFLICT DO NOTHING RETURNING id"),
                              {"id":plan_id,"t":tenant,"d":json.dumps(data)}).first()
         if not created:
+            previous = db.execute(text("SELECT data FROM approvals WHERE tenant_id=:t AND id=:id "
+                "AND CAST(data->>'expires_at' AS timestamptz)>clock_timestamp()"),{"t":tenant,"id":plan_id}).scalar_one_or_none()
+            if previous and previous["hash"] == plan_hash and previous["approver"] == actor(claims):
+                return previous
             raise HTTPException(409,"plan already has an approval")
         db.execute(text("INSERT INTO audit(id,tenant_id,state,data) VALUES(:id,:t,'plan_approved',CAST(:d AS jsonb))"),
                    {"id":uuid4(),"t":tenant,"d":json.dumps(data)})

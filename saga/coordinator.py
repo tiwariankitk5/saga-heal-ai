@@ -2,13 +2,13 @@
 import json
 import os
 import time
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from confluent_kafka import Consumer, Producer
 from pydantic import ValidationError
 from sqlalchemy import text
 
-from saga.business import INITIAL
+from saga.business import INITIAL, Create, create_record
 from saga.db import engine, transaction
 from saga.domain import Event
 from saga.events import publish_batch
@@ -16,6 +16,7 @@ from saga.recovery import EFFECTS
 
 SOURCES = {event: service for service, (_, event) in INITIAL.items()}
 SOURCES.update({event: service for service, _, event in EFFECTS.values()})
+SOURCES.update(PaymentOutcomeUnknown='payment', CaptureReconciled='payment', RecoveryVerified='payment', InventoryRejected='inventory')
 TOPIC = "saga.domain.v1"
 DLQ = "saga.domain.dead.v1"
 
@@ -44,14 +45,83 @@ def project(event: Event):
             db.execute(text("UPDATE sagas SET data=CAST(:d AS jsonb) WHERE id=:s AND tenant_id=:t"),
                        dict(args,d=json.dumps(data)))
 
+        if event.event_type == "PaymentOutcomeUnknown":
+            incident = uuid5(event.saga_id, str(event.tenant_id)+"/timeout")
+            info = {"saga_id":str(event.saga_id),"revision":1,"service":"payment","description":"Payment acknowledgement timed out",
+                    "operation_id":str(event.operation_id)}
+            db.execute(text("INSERT INTO incidents(id,tenant_id,state,data) VALUES(:id,:t,'open',CAST(:d AS jsonb)) "
+                            "ON CONFLICT DO NOTHING"),dict(args,id=incident,d=json.dumps(info)))
+            db.execute(text("UPDATE sagas SET state='incident' WHERE tenant_id=:t AND id=:s AND state='observed'"),args)
+        elif event.event_type == "CaptureReconciled":
+            incident = uuid5(event.saga_id, str(event.tenant_id)+"/timeout")
+            fact = dict(incident_id=str(incident),service="payment",operation_id=str(event.operation_id),
+                        saga_id=str(event.saga_id),revision=1,snapshot={"status":"committed","response":event.payload})
+            db.execute(text("INSERT INTO evidence(id,tenant_id,state,data) VALUES(:id,:t,'observed',CAST(:d AS jsonb))"),
+                       dict(args,d=json.dumps(fact)))
+        elif event.event_type == "InventoryRejected":
+            info = {"saga_id":str(event.saga_id),"revision":1,"service":"inventory",
+                    "description":"Stock reservation rejected","operation_id":str(event.operation_id)}
+            db.execute(text("INSERT INTO incidents(id,tenant_id,state,data) VALUES(:id,:t,'open',CAST(:d AS jsonb)) "
+                            "ON CONFLICT DO NOTHING"),dict(args,id=event.event_id,d=json.dumps(info)))
+            db.execute(text("UPDATE sagas SET state='incident' WHERE tenant_id=:t AND id=:s"),args)
+        elif event.event_type == "ShipmentCreated":
+            db.execute(text("UPDATE sagas SET state='fulfilled' WHERE tenant_id=:t AND id=:s AND state='observed'"),args)
+        elif event.event_type == "RecoveryVerified":
+            db.execute(text("UPDATE sagas SET state='recovered' WHERE tenant_id=:t AND id=:s"),args)
+            db.execute(text("UPDATE incidents SET state='resolved' WHERE tenant_id=:t AND id=:id"),
+                       dict(args,id=event.correlation_id))
+
+
+def advance(service, event):
+    if not event.payload.get("journey"):
+        return
+    if service == "payment" and event.event_type == "PaymentOutcomeUnknown":
+        with transaction(service,event.tenant_id) as db:
+            record = db.execute(text("SELECT r.data FROM records r JOIN operations o ON o.tenant_id=r.tenant_id "
+                "AND o.response->>'id'=CAST(r.id AS text) WHERE r.tenant_id=:t AND o.id=:op"),
+                {"t":event.tenant_id,"op":event.operation_id}).scalar_one()
+            observed = event.model_copy(update={"event_id":uuid5(event.event_id,"reconciled"),"event_type":"CaptureReconciled",
+                "causation_id":event.event_id,"payload":record,"entity_version":record["version"]})
+            db.execute(text("INSERT INTO outbox(id,tenant_id,saga_id,body) VALUES(:id,:t,:s,CAST(:b AS jsonb)) "
+                            "ON CONFLICT DO NOTHING"),{"id":observed.event_id,"t":event.tenant_id,"s":event.saga_id,"b":observed.model_dump_json()})
+        return
+    expected = {"payment":"OrderCreated","inventory":"PaymentCaptured","shipping":"InventoryReserved"}
+    if expected.get(service) != event.event_type:
+        return
+    fields = {key:event.payload[key] for key in ("amount_minor","currency","sku","quantity","journey")}
+    create_record(service,event.tenant_id,Create(**fields,saga_id=event.saga_id,operation_id=uuid5(event.saga_id,service),
+                  correlation_id=event.correlation_id,order_id=event.payload["order_id"] or event.payload["id"]))
+
+
 
 def publish_forever(service):
-    while True:
-        with engine("control").connect() as db:
-            tenants = db.execute(text("SELECT id FROM tenants")).scalars().all()
-        for tenant in tenants:
-            publish_batch(service, tenant)
-        time.sleep(1)
+    consumer = Consumer({"bootstrap.servers":os.environ["KAFKA_BOOTSTRAP_SERVERS"],"group.id":"saga-step-"+service,
+                         "auto.offset.reset":"earliest","enable.auto.commit":False,"enable.auto.offset.store":False})
+    consumer.subscribe([TOPIC])
+    next_publish = 0
+    try:
+        while True:
+            if time.monotonic() >= next_publish:
+                with engine("control").connect() as db:
+                    tenants = db.execute(text("SELECT id FROM tenants")).scalars().all()
+                for tenant in tenants:
+                    publish_batch(service, tenant)
+                next_publish = time.monotonic()+0.5
+            msg = consumer.poll(0.25)
+            if msg is None:
+                continue
+            if msg.error():
+                raise RuntimeError(str(msg.error()))
+            try:
+                event = Event.model_validate_json(msg.value())
+            except ValidationError:
+                # The projection consumer quarantines invalid envelopes.
+                consumer.commit(message=msg,asynchronous=False)
+                continue
+            advance(service,event)
+            consumer.commit(message=msg,asynchronous=False)
+    finally:
+        consumer.close()
 
 
 def consume_forever():

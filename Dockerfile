@@ -6,6 +6,7 @@ RUN uv sync --locked --no-dev --no-install-project
 FROM python:3.12-slim
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
+COPY runbooks runbooks
 COPY saga saga
 COPY services services
 COPY alembic.ini .

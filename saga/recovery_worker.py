@@ -2,7 +2,8 @@
 import asyncio
 import os
 from concurrent.futures import ThreadPoolExecutor
-from uuid import UUID
+from uuid import UUID, uuid5
+from saga.domain import Event, Proposal
 
 from sqlalchemy import text
 from temporalio import activity
@@ -34,6 +35,15 @@ def verify(binding: dict) -> dict:
             "AND r.data=o.response"),{"t":tenant,"p":plan}).scalar_one_or_none()
         if result is None:
             raise ApplicationError("authoritative result unavailable", non_retryable=True)
+        grant = db.execute(text("SELECT proposal FROM recovery_grants WHERE tenant_id=:t AND plan_id=:p"),
+                           {"t":tenant,"p":plan}).scalar_one()
+        proposal = Proposal.model_validate(grant)
+        if result.get("journey") == "payment_timeout" and result["state"] == "refunded":
+            event = Event(event_id=uuid5(plan,"verified"),event_type="RecoveryVerified",tenant_id=tenant,
+                          saga_id=proposal.saga_id,correlation_id=proposal.incident_id,
+                          operation_id=proposal.operation_id,entity_version=result["version"],payload=result)
+            db.execute(text("INSERT INTO outbox(id,tenant_id,saga_id,body) VALUES(:id,:t,:s,CAST(:b AS jsonb)) "
+                            "ON CONFLICT DO NOTHING"),{"id":event.event_id,"t":tenant,"s":event.saga_id,"b":event.model_dump_json()})
         return result
 
 

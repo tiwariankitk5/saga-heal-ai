@@ -45,7 +45,7 @@ def login():
     state, verifier, browser = (secrets.token_urlsafe(32) for _ in range(3))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     store().setex(f"login:{browser}:{state}", 300, verifier)
-    query = urlencode(dict(client_id=os.environ["OIDC_AUDIENCE"], response_type="code", scope="openid",
+    query = urlencode(dict(client_id=os.environ["OIDC_AUDIENCE"], response_type="code", scope="openid", prompt="login",
                            redirect_uri=origin()+"/session/callback", state=state,
                            code_challenge=challenge, code_challenge_method="S256"))
     response = RedirectResponse(os.environ["OIDC_ISSUER"]+"/protocol/openid-connect/auth?"+query)
@@ -99,7 +99,18 @@ def session_claims(request: Request):
 @router.get("/user")
 def user(request: Request):
     claims = session_claims(request)
-    return JSONResponse({"name": claims.get("preferred_username", claims["sub"])},
+    from sqlalchemy import text
+    from saga.db import engine, transaction
+    with engine("control").connect() as db:
+        candidates = db.execute(text("SELECT id,name FROM tenants ORDER BY name")).all()
+    tenants = []
+    for tid,name in candidates:
+        with transaction("control",tid) as db:
+            role = db.execute(text("SELECT role FROM memberships WHERE tenant_id=:t AND issuer=:i AND subject=:s"),
+                              {"t":tid,"i":claims["iss"],"s":claims["sub"]}).scalar_one_or_none()
+            if role:
+                tenants.append({"id":str(tid),"name":name,"role":role})
+    return JSONResponse({"name": claims.get("preferred_username", claims["sub"]), "tenants":tenants},
                         headers={"Cache-Control": "no-store"})
 
 
