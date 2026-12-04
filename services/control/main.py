@@ -6,6 +6,7 @@ from saga.db import transaction
 
 from saga.metrics import instrument
 from saga.session import router as session_router
+from saga.plans import router as plan_router
 from saga.incidents import router as incident_router
 from saga.knowledge import router as knowledge_router
 
@@ -15,6 +16,7 @@ instrument(app, "control")
 app.include_router(session_router)
 app.include_router(knowledge_router)
 app.include_router(incident_router)
+app.include_router(plan_router)
 
 @app.get("/health/ready")
 def ready():
