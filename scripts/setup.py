@@ -4,7 +4,7 @@ import secrets
 
 SERVICES = ("CONTROL", "ORDER", "PAYMENT", "INVENTORY", "SHIPPING")
 KEYS = ("POSTGRES_PASSWORD", "KEYCLOAK_PASSWORD", "TEMPORAL_PASSWORD",
-        "SESSION_SECRET", *(f"{name}_DB_PASSWORD" for name in SERVICES))
+        *(f"{name}_DB_PASSWORD" for name in SERVICES))
 
 
 def configure(path: Path) -> None:

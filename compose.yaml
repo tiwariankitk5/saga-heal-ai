@@ -54,8 +54,11 @@ services:
     ports: ["127.0.0.1:8080:8080"]
   control:
     build: .
-    command: [uvicorn, services.control.main:app, --host, 0.0.0.0, --port, "8000"]
+    command: [uvicorn, services.control.main:app, --no-access-log, --host, 0.0.0.0, --port, "8000"]
     environment:
+      REDIS_URL: redis://redis:6379/0
+      BROWSER_ORIGIN: http://localhost:3000
+      OIDC_TOKEN_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/token
       CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${CONTROL_DB_PASSWORD:?run setup}@postgres/svc_control
       OIDC_ISSUER: http://localhost:8080/realms/saga-heal
       OIDC_AUDIENCE: saga-heal
@@ -111,5 +114,9 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
     ports: ["127.0.0.1:8004:8000"]
+  web:
+    build: ./web
+    depends_on: [control]
+    ports: ["127.0.0.1:3000:3000"]
 volumes:
   db:
