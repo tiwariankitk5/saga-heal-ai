@@ -1,0 +1,3 @@
+*.sh text eol=lf
+*.sql text eol=lf
+uv.lock text eol=lf
