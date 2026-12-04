@@ -31,22 +31,7 @@ def routes(app, service):
         if response.status_code != 200:
             raise HTTPException(response.status_code,"approval not available")
         data = response.json()
-        plan = Proposal.model_validate(data["proposal"])
-        if (plan.tenant_id != tenant or plan.plan_id != plan_id or digest(plan) != data["hash"]
-                or EFFECTS.get(plan.proposed_action,(None,))[0] != service):
-            raise HTTPException(409,"grant binding mismatch")
-        args = {"t":tenant,"id":plan_id,"op":plan.operation_id,"hash":data["hash"],
-                "plan":plan.model_dump_json(),"actor":json.dumps(data["approver"]),
-                "expires":datetime.fromisoformat(data["expires_at"])}
-        with transaction(service,tenant) as db:
-            db.execute(text("INSERT INTO recovery_grants(tenant_id,plan_id,operation_id,plan_hash,proposal,approver,expires_at) "
-                            "SELECT :t,:id,:op,:hash,CAST(:plan AS jsonb),CAST(:actor AS jsonb),:expires "
-                            "WHERE :expires>clock_timestamp() ON CONFLICT DO NOTHING"),args)
-            active = db.execute(text("SELECT plan_hash FROM recovery_grants WHERE tenant_id=:t AND plan_id=:id "
-                                     "AND revoked_at IS NULL AND expires_at>clock_timestamp()"),args).scalar_one_or_none()
-            if active != data["hash"]:
-                raise HTTPException(409,"grant expired, revoked or conflicting")
-        return {"plan_id":plan_id,"hash":active}
+        return register_binding(service, tenant, plan_id, data)
 
     @app.delete("/v1/tenants/{tenant}/grants/{plan_id}")
     def revoke(tenant: UUID, plan_id: UUID, claims=Depends(identity)):
@@ -58,6 +43,26 @@ def routes(app, service):
             if not row:
                 raise HTTPException(404)
         return {"plan_id":plan_id,"revoked_at":row[0]}
+
+
+def register_binding(service: str, tenant: UUID, plan_id: UUID, data: dict):
+    """Register a binding obtained from the authenticated control-plane approval."""
+    plan = Proposal.model_validate(data["proposal"])
+    if (plan.tenant_id != tenant or plan.plan_id != plan_id or digest(plan) != data["hash"]
+            or EFFECTS.get(plan.proposed_action,(None,))[0] != service):
+        raise HTTPException(409,"grant binding mismatch")
+    args = {"t":tenant,"id":plan_id,"op":plan.operation_id,"hash":data["hash"],
+            "plan":plan.model_dump_json(),"actor":json.dumps(data["approver"]),
+            "expires":datetime.fromisoformat(data["expires_at"])}
+    with transaction(service,tenant) as db:
+        db.execute(text("INSERT INTO recovery_grants(tenant_id,plan_id,operation_id,plan_hash,proposal,approver,expires_at) "
+                        "SELECT :t,:id,:op,:hash,CAST(:plan AS jsonb),CAST(:actor AS jsonb),:expires "
+                        "WHERE :expires>clock_timestamp() ON CONFLICT DO NOTHING"),args)
+        active = db.execute(text("SELECT plan_hash FROM recovery_grants WHERE tenant_id=:t AND plan_id=:id "
+                                 "AND revoked_at IS NULL AND expires_at>clock_timestamp()"),args).scalar_one_or_none()
+        if active != data["hash"]:
+            raise HTTPException(409,"grant expired, revoked or conflicting")
+    return {"plan_id":plan_id,"hash":active}
 
 
 def apply_grant(service: str, tenant: UUID, plan_id: UUID):

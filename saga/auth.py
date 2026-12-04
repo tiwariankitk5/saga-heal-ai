@@ -28,8 +28,16 @@ def identity(credentials: HTTPAuthorizationCredentials | None = Depends(bearer))
         key = jwks_client(url).get_signing_key_from_jwt(token).key
         claims = jwt.decode(token, key, algorithms=["RS256"], issuer=issuer, audience=audience,
                             options={"require": ["exp", "iss", "aud", "sub"]})
-        if claims.get("typ") != "Bearer":
-            raise ValueError("not an access token")
+        provider = os.getenv("OIDC_PROVIDER", "keycloak")
+        if provider == "keycloak":
+            if claims.get("typ") != "Bearer":
+                raise ValueError("not an access token")
+        elif provider == "auth0":
+            client = os.environ["OIDC_CLIENT_ID"]
+            if audience == client or claims.get("azp") != client:
+                raise ValueError("unexpected authorized party")
+        else:
+            raise ValueError("unsupported identity provider")
         return claims
     except (jwt.PyJWTError, ValueError):
         raise HTTPException(401, "invalid credentials") from None

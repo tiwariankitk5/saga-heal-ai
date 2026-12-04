@@ -1,0 +1,109 @@
+"""Opt-in single-instance showcase runtime; persisted jobs survive process restarts."""
+import logging
+import os
+import threading
+from contextlib import asynccontextmanager
+from uuid import UUID
+
+from sqlalchemy import text
+
+from saga.db import engine, transaction
+
+log = logging.getLogger(__name__)
+
+
+def enabled():
+    return os.getenv("SAGA_RUNTIME") == "cloud"
+
+
+def enqueue_recovery(tenant: UUID, plan: UUID, claims: dict):
+    from saga.plans import binding
+    from saga.recovery import register_binding
+    data = binding(tenant, plan, claims)
+    register_binding("payment", tenant, plan, data)
+    with transaction("control", tenant) as db:
+        db.execute(text("INSERT INTO recovery_attempts(id,tenant_id,state,data) "
+                        "VALUES(:p,:t,'queued',jsonb_build_object('attempts',0)) "
+                        "ON CONFLICT DO NOTHING"), {"p":plan,"t":tenant})
+
+
+def recover_one(tenant):
+    from saga.recovery import apply_grant
+    from saga.recovery_worker import verify_effect
+    from temporalio.exceptions import ApplicationError
+    with transaction("control", tenant) as db:
+        row = db.execute(text("SELECT id,data FROM recovery_attempts WHERE tenant_id=:t "
+                              "AND state='queued' ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED"),
+                         {"t":tenant}).mappings().first()
+        if not row:
+            return False
+        plan = row["id"]
+        args = {"p":plan,"t":tenant}
+        try:
+            result = apply_grant("payment", tenant, plan)
+            if result != verify_effect("payment", tenant, plan):
+                raise ValueError("verification mismatch")
+        except (ValueError, ApplicationError):
+            state = "needs_review"
+        except Exception:
+            log.warning("Recovery attempt deferred")
+            state = "queued" if row["data"].get("attempts",0) < 2 else "needs_review"
+        else:
+            state = "verified"
+        db.execute(text("UPDATE recovery_attempts SET state=:s,data=jsonb_set(data,'{attempts}',"
+                        "to_jsonb(COALESCE((data->>'attempts')::int,0)+1)) WHERE tenant_id=:t AND id=:p"),
+                   dict(args,s=state))
+        return True
+
+
+def worker(stop):
+    from saga.knowledge import index_one
+    while not stop.is_set():
+        try:
+            with engine("control").connect() as db:
+                tenants = db.execute(text("SELECT id FROM tenants ORDER BY id")).scalars().all()
+            for tenant in tenants:
+                if stop.is_set():
+                    break
+                recover_one(tenant)
+                index_one(tenant)
+        except Exception:
+            log.warning("Cloud worker cycle failed; retrying")
+        stop.wait(5)
+
+
+def supervise(stop, target, *args):
+    delay = 1
+    while not stop.is_set():
+        try:
+            target(*args, stop=stop)
+        except Exception:
+            log.warning("Kafka worker unavailable; retrying")
+            stop.wait(delay)
+            delay = min(delay * 2, 60)
+        else:
+            if not stop.is_set():
+                stop.wait(1)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    if not enabled():
+        yield
+        return
+    stop = threading.Event()
+    from saga.coordinator import consume_forever, publish_forever
+    threads = [threading.Thread(target=worker, args=(stop,), daemon=True)]
+    threads.extend(threading.Thread(target=supervise, args=(stop, publish_forever, service),
+                                    daemon=True, name=f"kafka-{service}")
+                   for service in ("order", "payment", "inventory", "shipping"))
+    threads.append(threading.Thread(target=supervise, args=(stop, consume_forever),
+                                    daemon=True, name="kafka-projection"))
+    for thread in threads:
+        thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        import asyncio
+        await asyncio.to_thread(lambda: [thread.join(timeout=5) for thread in threads])

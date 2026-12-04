@@ -6,10 +6,30 @@ from saga.db import transaction
 from saga.domain import Event
 
 
+def kafka_config(bootstrap):
+    config = {"bootstrap.servers": bootstrap}
+    protocol = os.getenv("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT")
+    if os.getenv("ENVIRONMENT") == "production" and protocol != "SASL_SSL":
+        raise ValueError("production Kafka requires SASL_SSL")
+    if protocol == "SASL_SSL":
+        config.update({
+            "security.protocol": protocol,
+            "sasl.mechanisms": os.environ["KAFKA_SASL_MECHANISM"],
+            "sasl.username": os.environ["KAFKA_SASL_USERNAME"],
+            "sasl.password": os.environ["KAFKA_SASL_PASSWORD"],
+            "ssl.ca.location": os.environ["KAFKA_SSL_CA_LOCATION"],
+            "enable.ssl.certificate.verification": True,
+            "ssl.endpoint.identification.algorithm": "https",
+        })
+    elif protocol != "PLAINTEXT":
+        raise ValueError("unsupported Kafka security protocol")
+    return config
+
+
 @lru_cache(maxsize=1)
 def producer_for(bootstrap):
     from confluent_kafka import Producer
-    return Producer({"bootstrap.servers":bootstrap,"enable.idempotence":True,"message.timeout.ms":10000})
+    return Producer({**kafka_config(bootstrap), "enable.idempotence": True, "message.timeout.ms": 10000})
 
 
 def publish_batch(service, tenant, limit=50):
