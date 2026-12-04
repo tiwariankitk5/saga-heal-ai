@@ -84,6 +84,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      TEMPORAL_ADDRESS: temporal:7233
       REDIS_URL: redis://redis:6379/0
       BROWSER_ORIGIN: http://localhost:3000
       OIDC_TOKEN_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/token
@@ -208,7 +209,6 @@ services:
   payment-recovery:
     image: saga-heal-api:local
     pull_policy: never
-    profiles: [recovery-verification]
     command: [python, -m, saga.recovery_worker]
     environment:
       RECOVERY_SERVICE: payment

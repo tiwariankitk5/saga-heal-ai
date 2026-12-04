@@ -1,5 +1,6 @@
 import os
 import jwt
+from functools import lru_cache
 from fastapi import HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi import Depends
@@ -8,6 +9,11 @@ from uuid import UUID
 from saga.domain import Role, PERMISSIONS
 
 bearer = HTTPBearer(auto_error=False)
+
+@lru_cache(maxsize=4)
+def jwks_client(url):
+    return jwt.PyJWKClient(url, timeout=5)
+
 
 def identity(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:
     if not credentials:
@@ -19,7 +25,7 @@ def identity(credentials: HTTPAuthorizationCredentials | None = Depends(bearer))
         raise HTTPException(503, "insecure identity configuration")
     try:
         token = credentials.credentials
-        key = jwt.PyJWKClient(url, timeout=5).get_signing_key_from_jwt(token).key
+        key = jwks_client(url).get_signing_key_from_jwt(token).key
         claims = jwt.decode(token, key, algorithms=["RS256"], issuer=issuer, audience=audience,
                             options={"require": ["exp", "iss", "aud", "sub"]})
         if claims.get("typ") != "Bearer":

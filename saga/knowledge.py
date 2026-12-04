@@ -85,6 +85,9 @@ def index_one(tenant):
 def run():
     import logging
     while True:
+        if not os.getenv("OPENAI_API_KEY"):
+            time.sleep(5)
+            continue
         with engine("control").connect() as db:
             tenants = db.execute(text("SELECT id FROM tenants ORDER BY id")).scalars().all()
         for tenant in tenants:

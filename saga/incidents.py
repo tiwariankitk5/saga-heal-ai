@@ -1,7 +1,10 @@
 """Reconcile a reported uncertain operation against its owning business service."""
 import json
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
+from saga.domain import Action, Proposal
+from saga.plans import propose
+from saga.rag import retrieve
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -61,10 +64,34 @@ def investigate(tenant: UUID, incident: UUID, claims=Depends(identity)):
                                "ORDER BY created_at DESC LIMIT 20"), {"t":tenant,"i":str(incident)}).mappings().all()
     if not rows:
         raise HTTPException(404,"incident evidence unavailable")
-    outcome = graph().invoke({"evidence":[dict(id=str(r["id"]), **r["data"]) for r in rows]},
+    try:
+        query = " ".join(f"{r['data']['service']} {r['data']['snapshot']['status']} "
+                         f"{r['data']['snapshot'].get('response',{}).get('journey','')} operation reconciliation"
+                         for r in rows)
+        runbooks = retrieve(tenant,query[:2000],3)
+    except Exception:
+        raise HTTPException(503,"Runbook retrieval unavailable. Check the embedding provider configuration.") from None
+    if not runbooks:
+        raise HTTPException(409,"Index the tenant runbooks before investigating.")
+    outcome = graph().invoke({"evidence":[dict(id=str(r["id"]), **r["data"]) for r in rows],
+                              "runbooks":[dict(r,id=str(r["id"]),document_id=str(r["document_id"])) for r in runbooks]},
                              {"recursion_limit":5})
     result = {"incident_id":str(incident),"diagnosis":outcome.get("diagnosis"),"error":outcome.get("error")}
     status = "manual_review" if result["error"] or result["diagnosis"]["escalation_required"] else "diagnosed"
+    result["runbooks"] = [{"id":str(r["id"]),"document_id":str(r["document_id"]),"content":r["content"]} for r in runbooks]
+    if status == "diagnosed" and result["diagnosis"]["recommendation"] == "REFUND_CAPTURE":
+        citations = result["diagnosis"]["evidence_ids"]
+        facts = [r for r in rows if str(r["id"]) in citations and r["data"]["service"] == "payment"]
+        record = facts[0]["data"]["snapshot"].get("response",{}) if len(facts)==1 else {}
+        if record.get("journey") == "payment_timeout" and record.get("state") == "captured":
+            plan = Proposal(plan_id=uuid4(),tenant_id=tenant,incident_id=incident,saga_id=UUID(record["saga_id"]),
+                evidence_revision=facts[0]["data"]["revision"],proposed_action=Action.REFUND_CAPTURE,entity_id=UUID(record["id"]),
+                expected_version=record["version"],operation_id=uuid5(incident,"refund"),amount_minor=record["amount_minor"],
+                evidence_ids=citations,reasoning_summary=result["diagnosis"]["root_cause_hypothesis"])
+            result["plan"] = propose(tenant,plan,claims)
+            result["plan"]["plan_id"] = str(result["plan"]["plan_id"])
+        else:
+            status = "manual_review"
     investigation = uuid4()
     with transaction("control", tenant) as db:
         authorize(db, claims, tenant, "investigate")

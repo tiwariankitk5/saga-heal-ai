@@ -5,6 +5,7 @@ from saga.auth import identity, authorize
 from saga.db import transaction
 
 from saga.metrics import instrument
+from saga.console import router as console_router
 from saga.session import router as session_router
 from saga.plans import router as plan_router
 from saga.incidents import router as incident_router
@@ -13,6 +14,7 @@ from saga.knowledge import router as knowledge_router
 app = FastAPI(title="SAGA-HEAL control plane")
 
 instrument(app, "control")
+app.include_router(console_router)
 app.include_router(session_router)
 app.include_router(knowledge_router)
 app.include_router(incident_router)
