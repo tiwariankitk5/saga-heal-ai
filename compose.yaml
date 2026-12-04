@@ -23,6 +23,11 @@ services:
     image: redis:7.4.2-alpine
   kafka:
     image: apache/kafka:3.9.0
+    healthcheck:
+      test: [CMD, /opt/kafka/bin/kafka-broker-api-versions.sh, --bootstrap-server, kafka:9092]
+      interval: 10s
+      timeout: 8s
+      retries: 12
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -32,6 +37,16 @@ services:
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+  topics:
+    image: apache/kafka:3.9.0
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: [/bin/bash, -ec]
+    command:
+      - |
+        for topic in saga.domain.v1 saga.domain.dead.v1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic "$$topic" --partitions 1 --replication-factor 1
+        done
   temporal:
     image: temporalio/auto-setup:1.27.2
     environment:
@@ -141,7 +156,7 @@ services:
       CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${CONTROL_DB_PASSWORD:?run setup}@postgres/svc_control
     depends_on:
       migrate: {condition: service_completed_successfully}
-      kafka: {condition: service_started}
+      topics: {condition: service_completed_successfully}
   order-publisher:
     image: saga-heal-api:local
     pull_policy: never
@@ -153,7 +168,7 @@ services:
       ORDER_DATABASE_URL: postgresql+psycopg://svc_order:${ORDER_DB_PASSWORD:?run setup}@postgres/svc_order
     depends_on:
       migrate: {condition: service_completed_successfully}
-      kafka: {condition: service_started}
+      topics: {condition: service_completed_successfully}
   payment-publisher:
     image: saga-heal-api:local
     pull_policy: never
@@ -165,7 +180,7 @@ services:
       PAYMENT_DATABASE_URL: postgresql+psycopg://svc_payment:${PAYMENT_DB_PASSWORD:?run setup}@postgres/svc_payment
     depends_on:
       migrate: {condition: service_completed_successfully}
-      kafka: {condition: service_started}
+      topics: {condition: service_completed_successfully}
   inventory-publisher:
     image: saga-heal-api:local
     pull_policy: never
@@ -177,7 +192,7 @@ services:
       INVENTORY_DATABASE_URL: postgresql+psycopg://svc_inventory:${INVENTORY_DB_PASSWORD:?run setup}@postgres/svc_inventory
     depends_on:
       migrate: {condition: service_completed_successfully}
-      kafka: {condition: service_started}
+      topics: {condition: service_completed_successfully}
   shipping-publisher:
     image: saga-heal-api:local
     pull_policy: never
@@ -189,7 +204,43 @@ services:
       SHIPPING_DATABASE_URL: postgresql+psycopg://svc_shipping:${SHIPPING_DB_PASSWORD:?run setup}@postgres/svc_shipping
     depends_on:
       migrate: {condition: service_completed_successfully}
-      kafka: {condition: service_started}
+      topics: {condition: service_completed_successfully}
+  payment-recovery:
+    image: saga-heal-api:local
+    pull_policy: never
+    profiles: [recovery-verification]
+    command: [python, -m, saga.recovery_worker]
+    environment:
+      RECOVERY_SERVICE: payment
+      TEMPORAL_ADDRESS: temporal:7233
+      PAYMENT_DATABASE_URL: postgresql+psycopg://svc_payment:${PAYMENT_DB_PASSWORD:?run setup}@postgres/svc_payment
+    depends_on:
+      temporal: {condition: service_started}
+      migrate: {condition: service_completed_successfully}
+  order-recovery:
+    image: saga-heal-api:local
+    pull_policy: never
+    profiles: [recovery-verification]
+    command: [python, -m, saga.recovery_worker]
+    environment:
+      RECOVERY_SERVICE: order
+      TEMPORAL_ADDRESS: temporal:7233
+      ORDER_DATABASE_URL: postgresql+psycopg://svc_order:${ORDER_DB_PASSWORD:?run setup}@postgres/svc_order
+    depends_on:
+      temporal: {condition: service_started}
+      migrate: {condition: service_completed_successfully}
+  inventory-recovery:
+    image: saga-heal-api:local
+    pull_policy: never
+    profiles: [recovery-verification]
+    command: [python, -m, saga.recovery_worker]
+    environment:
+      RECOVERY_SERVICE: inventory
+      TEMPORAL_ADDRESS: temporal:7233
+      INVENTORY_DATABASE_URL: postgresql+psycopg://svc_inventory:${INVENTORY_DB_PASSWORD:?run setup}@postgres/svc_inventory
+    depends_on:
+      temporal: {condition: service_started}
+      migrate: {condition: service_completed_successfully}
   ingestion:
     image: saga-heal-api:local
     pull_policy: never
