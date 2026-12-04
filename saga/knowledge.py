@@ -12,7 +12,7 @@ from sqlalchemy import text
 from saga.auth import authorize, identity
 from saga.db import engine, transaction
 from saga.providers import embedding_model
-from saga.rag import parse_document, retrieve
+from saga.rag import insert_chunks, parse_document, retrieve
 
 router = APIRouter(prefix="/v1/tenants/{tenant}/knowledge")
 
@@ -75,8 +75,6 @@ def index_one(tenant):
         except Exception:
             state, metadata = "rejected", {"sha256": data["sha256"], "reason": "unreadable document"}
         else:
-            from saga.providers import embedding_model
-from saga.rag import insert_chunks
             try:
                 with db.begin_nested():
                     insert_chunks(db, tenant, row["id"], body)

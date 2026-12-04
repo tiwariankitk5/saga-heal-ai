@@ -58,6 +58,19 @@ services:
       POSTGRES_SEEDS: postgres
     depends_on:
       postgres: {condition: service_healthy}
+  keycloak-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?run setup}
+    volumes:
+      - keycloak_db:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
   keycloak:
     image: quay.io/keycloak/keycloak:26.1.4
     command: [start-dev, --import-realm]
@@ -65,6 +78,12 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_PASSWORD:?run setup}
       KC_HOSTNAME: http://localhost:8080
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?run setup}
+    depends_on:
+      keycloak-db: {condition: service_healthy}
     volumes:
       - ./infra/realm.json:/opt/keycloak/data/import/realm.json:ro
     ports: ["127.0.0.1:8080:8080"]
@@ -268,3 +287,4 @@ services:
     ports: ["127.0.0.1:3000:3000"]
 volumes:
   db:
+  keycloak_db:

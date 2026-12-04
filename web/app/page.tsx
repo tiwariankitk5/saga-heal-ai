@@ -1,59 +1,85 @@
 "use client";
-import {FormEvent, useEffect, useState} from "react";
+import {FormEvent,useEffect,useState} from "react";
 
-const sections: Record<string, string> = {
-  overview: "Overview", sagas: "Sagas", incidents: "Incidents", investigations: "Investigations",
-  evidence: "Evidence", plans: "Recovery plans", approvals: "Approvals",
-  recovery_attempts: "Recovery attempts", documents: "Knowledge", evaluations: "Evaluations", audit: "Audit logs",
-};
-type Row = {id: string; state: string; created_at: string};
-type Data = Row[] | Record<string, number>;
-
-export default function Home() {
-  const [user, setUser] = useState<string | null>(null);
-  const [tenant, setTenant] = useState("");
-  const [draft, setDraft] = useState("");
-  const [section, setSection] = useState("overview");
-  const [data, setData] = useState<Data | null>(null);
-  const [message, setMessage] = useState("Checking session…");
-  useEffect(() => {
-    fetch("/session/user", {cache: "no-store"}).then(async r => {
-      if (r.status === 401) {setMessage("Sign in to open your tenant workspace."); return;}
-      if (!r.ok) throw Error();
-      setUser((await r.json()).name);
-      const id = sessionStorage.getItem("saga-tenant") || "";
-      setDraft(id); setTenant(id); setMessage("");
-    }).catch(() => setMessage("The session service is unavailable."));
-  }, []);
-  useEffect(() => {
-    if (!tenant || !user) return;
-    const controller = new AbortController();
-    setData(null); setMessage("Loading…");
-    fetch("/session/tenants/"+encodeURIComponent(tenant)+"/"+section, {cache:"no-store", signal:controller.signal})
-      .then(async r => {
-        if (r.status === 401) {setUser(null); throw Error("Session expired. Sign in again.");}
-        if (r.status === 403) throw Error("Your account has no access to this tenant.");
-        if (!r.ok) throw Error("Unable to read this workspace.");
-        const result = await r.json();
-        if (!controller.signal.aborted) {setData(result); setMessage("");}
-      }).catch(e => {if (!controller.signal.aborted) setMessage(e.message);});
-    return () => controller.abort();
-  }, [tenant, section, user]);
-  function selectTenant(e: FormEvent) {
-    e.preventDefault(); setData(null); sessionStorage.setItem("saga-tenant",draft); setTenant(draft);
-  }
-  return <main><aside><h2>SAGA-HEAL</h2><nav aria-label="Workspace">{Object.entries(sections).map(([key, title]) =>
-    <button key={key} aria-current={section === key ? "page" : undefined} disabled={!user}
-      onClick={() => {if (section !== key) {setData(null); setSection(key);}}}>{title}</button>)}</nav></aside>
-    <article><header>Operations workspace {user && <form method="post" action="/session/logout">
-      <span>{user} </span><button>Sign out</button></form>}</header><h1>{sections[section]}</h1>
-    {user ? <form onSubmit={selectTenant}><label>Tenant ID <input required value={draft}
-      pattern="[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
-      onChange={e=>setDraft(e.target.value)}/></label><button>Open tenant</button></form> : <a href="/session/login">Sign in</a>}
-    <p role="status">{message}</p>
-    {data && (Array.isArray(data) ? data.length ? <table><thead><tr><th>ID</th><th>State</th><th>Created</th></tr></thead>
-      <tbody>{data.map(r=><tr key={r.id}><td>{r.id}</td><td>{r.state}</td><td>{new Date(r.created_at).toLocaleString()}</td></tr>)}</tbody></table>
-      : <p>No {sections[section].toLowerCase()} recorded for this tenant.</p>
-      : <div className="cards">{Object.entries(data).map(([key,count])=><section key={key}>{sections[key]}<strong>{count}</strong></section>)}</div>)}
+type Tenant = {id:string;name:string;role:string};
+type Entry = {id:string;state:string;created_at:string};
+type Fact = {id:string;data:{service:string;snapshot:{status:string;response?:{state:string;amount_minor:number;currency:string;version:number}}}};
+type Plan = {id:string;data:{hash:string;proposal:{proposed_action:string;amount_minor:number;entity_id:string;expected_version:number;reasoning_summary:string}}};
+type Timeline = {state:string;role:string;indexed:number;events:{event_id:string;event_type:string;occurred_at:string;payload?:{state?:string;amount_minor?:number;currency?:string;version?:number}}[];
+  incidents:{id:string;state:string;data:{description:string}}[];evidence:Fact[];plans:Plan[];approvals?:{id:string;state:string;created_at:string;data:{hash:string;approver:{issuer:string;subject:string};expires_at:string}}[];
+  investigations:{id:string;state:string;data:{diagnosis?:{root_cause_hypothesis:string;evidence_ids:string[];runbook_ids:string[]};error?:string;
+    runbooks:{id:string;content:string}[]}}[]};
+const sections:Record<string,string>={journey:"Order journey",overview:"Overview",sagas:"Sagas",incidents:"Incidents",investigations:"Investigations",
+  approvals:"Approvals",documents:"Runbooks",evaluations:"Evaluations",observability:"Service health",audit:"Audit log"};
+const pretty=(s:string)=>s.replaceAll("_"," ").replace(/([a-z])([A-Z])/g,"$1 $2");
+async function api(url:string,body?:object) {
+  const r=await fetch(url,{cache:"no-store",...(body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});
+  if(!r.ok){const detail=(await r.json().catch(()=>({}))).detail;throw Error(r.status===401?"Session expired. Sign in again.":typeof detail==="string"?detail:"Request failed ("+r.status+")");}
+  return r.json();
+}
+export default function Home(){
+  const [user,setUser]=useState<{name:string;tenants:Tenant[]}|null>(null),[tenant,setTenant]=useState(""),[page,setPage]=useState("journey");
+  const [saga,setSaga]=useState(""),[timeline,setTimeline]=useState<Timeline|null>(null),[rows,setRows]=useState<Entry[]|Record<string,number>|null>(null);
+  const [notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[consent,setConsent]=useState(""),[pending,setPending]=useState("");
+  const base="/session/tenants/"+tenant,role=user?.tenants.find(t=>t.id===tenant)?.role;
+  useEffect(()=>{fetch("/session/user",{cache:"no-store"}).then(async r=>{if(r.status===401)return;if(!r.ok)throw Error();
+    const account=await r.json();setUser(account);const tid=account.tenants[0]?.id||"";setTenant(tid);setSaga(localStorage.getItem("journey:"+tid)||"");
+  }).catch(()=>setNotice("Session service unavailable."));},[]);
+  useEffect(()=>{if(!tenant)return;let active=true,timer:ReturnType<typeof setTimeout>;
+    async function refresh(){try{if(page==="journey"&&saga){const value=await api(base+"/timeline/"+saga);if(active)setTimeline(value);}
+      else if(page!=="journey"){const value=await api(base+"/"+page);if(active)setRows(value);}
+    }catch(e){if(active)setNotice((e as Error).message);}finally{if(active)timer=setTimeout(refresh,3500);}}
+    refresh();return()=>{active=false;clearTimeout(timer);};},[tenant,page,saga,base]);
+  function open(id:string){setTimeline(null);setConsent("");setSaga(id);setPage("journey");localStorage.setItem("journey:"+tenant,id);}
+  async function submitOrder(e:FormEvent<HTMLFormElement>){e.preventDefault();const fields=new FormData(e.currentTarget);
+    const id=pending||crypto.randomUUID();setPending(id);setBusy(true);setNotice("");
+    try{await api(base+"/journeys",{saga_id:id,sku:fields.get("sku"),amount_minor:Number(fields.get("amount")),
+       quantity:Number(fields.get("quantity")),journey:fields.get("scenario")});open(id);setPending("");}
+    catch(e){setNotice((e as Error).message);}finally{setBusy(false);}}
+  async function act(path:string,body:object,done:string){setBusy(true);setNotice("");try{await api(base+path,body);setTimeline(await api(base+"/timeline/"+saga));setNotice(done);}
+    catch(e){setNotice((e as Error).message);}finally{setBusy(false);}}
+  const incident=timeline?.incidents[0],study=timeline?.investigations[0],plan=timeline?.plans[0];
+  const events=timeline?.events||[], has=(name:string)=>events.some(e=>e.event_type===name);
+  const verified=events.find(e=>e.event_type==="RecoveryVerified");
+  const capture=timeline?.evidence.find(f=>f.data.service==="payment")?.data.snapshot.response;
+  const money=(amount:number,currency="INR")=>new Intl.NumberFormat("en-IN",{style:"currency",currency}).format(amount/100);
+  const stages=[{name:"Order",detail:has("OrderCreated")?"Created":"Awaiting event",kind:has("OrderCreated")?"done":"idle"},
+    {name:"Payment",detail:verified?"Refund verified":has("PaymentOutcomeUnknown")?"Acknowledgement lost":has("PaymentCaptured")?"Captured":"Awaiting event",kind:verified?"done":has("PaymentOutcomeUnknown")?"warn":has("PaymentCaptured")?"done":"idle"},
+    {name:"Inventory",detail:has("InventoryReserved")?"Reserved":has("PaymentOutcomeUnknown")?"Not advanced":"Awaiting event",kind:has("InventoryReserved")?"done":"idle"},
+    {name:"Shipping",detail:has("ShipmentCreated")?"Shipment created":has("PaymentOutcomeUnknown")?"Not advanced":"Awaiting event",kind:has("ShipmentCreated")?"done":"idle"}];
+  return <main><aside><div className="brand"><i>∿</i><span>SAGA-HEAL<small>RESILIENCE PLATFORM</small></span></div><div className="nav-label">OPERATIONS</div><nav aria-label="Workspace">{Object.entries(sections).map(([key,title])=>
+    <button key={key} aria-current={page===key?"page":undefined} disabled={!user} onClick={()=>{setPage(key);setRows(null);setNotice("");}}>{title}</button>)}</nav>
+    <footer><span className="environment-dot"/> Local showcase<br/>Simulated business transactions</footer></aside><article><header><span>Operations workspace</span>{user?<form method="post" action="/session/logout">
+      <span>{user.name}</span> <button>Sign out</button></form>:<a href="/session/login">Sign in</a>}</header>
+    <div className="heading"><h1>{sections[page]}</h1>{user&&<label>Tenant <select value={tenant} onChange={e=>{setTenant(e.target.value);setSaga(localStorage.getItem("journey:"+e.target.value)||"");setRows(null);setTimeline(null);setNotice("");}}>
+      {user.tenants.map(t=><option key={t.id} value={t.id}>{t.name} · {t.role}</option>)}</select></label>}</div>
+    {notice&&<p className="notice" role="status">{notice}</p>}
+    {!user?<section className="welcome"><h2>Investigate and recover distributed orders</h2><p>Sign in to follow order events, inspect authoritative evidence and review a proposed recovery.</p>
+      <a className="primary" href="/session/login">Sign in with Keycloak</a></section>:!tenant?<p>No tenant membership is assigned to this account.</p>:page==="journey"?<>
+      {role==="operator"&&<section><h2>Create an order</h2><form className="order" onSubmit={submitOrder}>
+        <label>Stock item<input name="sku" required defaultValue="DEMO-BOOK"/></label><label>Amount in paise<input name="amount" type="number" min="1" max="100000000" required defaultValue="12500"/></label>
+        <label>Quantity<input name="quantity" type="number" min="1" max="10000" required defaultValue="1"/></label><label>Execution scenario<select name="scenario" defaultValue="payment_timeout">
+          <option value="payment_timeout">Lose payment acknowledgement</option><option value="normal">Fulfill normally</option></select></label><button className="primary" disabled={busy}>Create order</button></form></section>}
+      {saga?<>{timeline&&<section className="journey-summary"><div className="eyebrow">TRANSACTION INTELLIGENCE / SIMULATED ENVIRONMENT</div><div className="heading"><h2>{verified?"Recovery verified":timeline.state==="fulfilled"?"Order fulfilled":"Distributed transaction"}</h2><span className={"status "+(timeline.state==="incident"?"warning":"")}>{pretty(timeline.state)}</span></div>
+          <p className="muted">Service progression derived from committed events, not estimated health.</p>
+          <div className="service-flow">{stages.map((s,i)=><div key={s.name} className={"service-step "+s.kind}><span className="step-number">0{i+1}</span><b>{s.name}</b><small>{s.detail}</small></div>)}</div>
+          {verified&&capture&&<div className="recovery-result"><div><span className="eyebrow">HISTORICAL CAPTURE</span><h3>{money(capture.amount_minor,capture.currency)}</h3><p>Captured · v{capture.version}</p></div><span className="result-arrow">→</span><div><span className="eyebrow">VERIFIED RECOVERY EVENT</span><h3>{verified.payload?.amount_minor!==undefined?money(verified.payload.amount_minor,verified.payload.currency):"Refund confirmed"}</h3><p>{pretty(verified.payload?.state||"recovered")} {verified.payload?.version!==undefined?"· v"+verified.payload.version:""}</p></div></div>}
+        </section>}<section><div className="heading"><div><h2>Execution timeline</h2><code>{saga}</code></div><span className="status">{timeline?.state||"Loading"}</span></div>
+        <ol>{timeline?.events.map(e=><li key={e.event_id}><time>{new Date(e.occurred_at).toLocaleTimeString()}</time>{pretty(e.event_type)}</li>)}</ol>
+        {timeline&&!timeline.events.length&&<p>Waiting for the first committed event.</p>}</section>
+        {incident&&<section><div className="eyebrow">HISTORICAL INCIDENT EVIDENCE</div><div className="heading"><h2>{incident.data.description}</h2><span className={"status "+(incident.state==="open"?"warning":"")}>{pretty(incident.state)}</span></div><p className="muted">Original evidence retained for audit. This snapshot is not the current payment state.</p>{timeline?.evidence.map(f=><div className="fact" key={f.id}><b>{f.data.service} · {f.data.snapshot.response?.state||f.data.snapshot.status}</b>
+          <code>{f.id}</code>{f.data.snapshot.response&&<span>{f.data.snapshot.response.currency} {(f.data.snapshot.response.amount_minor/100).toFixed(2)} · version {f.data.snapshot.response.version}</span>}</div>)}
+          {role==="operator"&&incident.state==="open"&&<button disabled={busy||!timeline?.evidence.length||!timeline.indexed} className="primary" onClick={()=>act("/investigate/"+incident.id,{},"Investigation recorded.")}>Investigate with AI</button>}
+          {!timeline?.indexed&&<p>Index tenant runbooks to enable investigation.</p>}</section>}
+        {study&&<section><div className="eyebrow">GROUNDED AI / INVESTIGATION</div><div className="heading"><h2>Root cause analysis</h2><span className={"status "+(study.state==="manual_review"?"warning":"")}>{pretty(study.state)}</span></div><p>{study.data.diagnosis?.root_cause_hypothesis||study.data.error}</p><div className="citation-summary"><span>{study.data.diagnosis?.evidence_ids.length||0} evidence references</span><span>{study.data.diagnosis?.runbook_ids.length||0} cited runbook chunks</span></div>{study.data.diagnosis?.evidence_ids.map(id=><code className="citation" key={id}>Evidence: {id}</code>)}{study.data.runbooks?.map(r=><details key={r.id}><summary>{study.data.diagnosis?.runbook_ids.includes(r.id)?"Cited":"Retrieved"} runbook · {r.id.slice(0,8)}</summary><p>{r.content}</p><code>{r.id}</code></details>)}</section>}
+        {plan&&<section><div className="eyebrow">DETERMINISTIC SAFETY / HUMAN AUTHORIZATION</div><div className="heading"><h2>Validated recovery plan</h2><span className="status">{verified?"Executed & verified":"Validated"}</span></div><h3 className="refund-amount">{money(plan.data.proposal.amount_minor)} <small>{pretty(plan.data.proposal.proposed_action)}</small></h3>
+          <p>{plan.data.proposal.reasoning_summary}</p><p>Entity <code>{plan.data.proposal.entity_id}</code> · version {plan.data.proposal.expected_version}</p>
+          <details><summary>Approved content hash</summary><code>{plan.data.hash}</code></details>
+          {timeline?.state!=="recovered"&&(role==="approver"?<><label className="consent"><input type="checkbox" checked={consent===plan.id} onChange={e=>setConsent(e.target.checked?plan.id:"")}/>I approve this full refund for the displayed entity.</label>
+            <button className="primary" disabled={busy||consent!==plan.id} onClick={()=>act("/recover/"+plan.id,{plan_hash:plan.data.hash},"Recovery submitted to Temporal.")}>Approve and recover</button></>:<p>An independent approver must authorize this plan.</p>)}</section>}
+        {!!timeline?.approvals?.length&&<section><div className="eyebrow">PERSISTED AUTHORIZATION RECORDS</div><h2>Approval history</h2>{timeline.approvals.map(a=><details key={a.id} open={a.id===plan?.id}><summary>{pretty(a.state)} · {new Date(a.created_at).toLocaleString()}</summary><p>Approver subject <code>{a.data.approver.subject}</code></p><p>Issuer <code>{a.data.approver.issuer}</code></p><p>Plan <code>{a.id}</code></p><p>Bound hash <code>{a.data.hash}</code></p><p>Execution authorization expiry: {new Date(a.data.expires_at).toLocaleString()}</p></details>)}</section>}</>
+        :<section><h2>Follow an existing order</h2><p>Open a saga to see its events and recovery history.</p><button onClick={()=>setPage("sagas")}>Browse sagas</button></section>}</>:
+        rows===null?<p>Loading…</p>:Array.isArray(rows)?rows.length?<section><table><thead><tr><th>{page==="observability"?"Service":"Record"}</th><th>State</th><th>{page==="observability"?"Last checked":"Created"}</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{page==="sagas"?<button onClick={()=>open(r.id)}>{r.id}</button>:<code>{r.id}</code>}</td><td>{r.state}</td><td>{new Date(r.created_at).toLocaleString()}</td></tr>)}</tbody></table></section>:<section>No records for this tenant.</section>:
+        <div className="cards">{Object.entries(rows).map(([key,value])=><section key={key}>{pretty(key)}<strong>{value}</strong></section>)}</div>}
     </article></main>;
 }
