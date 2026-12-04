@@ -1,0 +1,109 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run setup}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run setup}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./infra/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+      - ./infra:/schemas:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7.4.2-alpine
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+  temporal:
+    image: temporalio/auto-setup:1.27.2
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: postgres
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:?run setup}
+      POSTGRES_SEEDS: postgres
+    depends_on:
+      postgres: {condition: service_healthy}
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1.4
+    command: [start-dev, --import-realm]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_PASSWORD:?run setup}
+      KC_HOSTNAME: http://localhost:8080
+    volumes:
+      - ./infra/realm.json:/opt/keycloak/data/import/realm.json:ro
+    ports: ["127.0.0.1:8080:8080"]
+  control:
+    build: .
+    command: [uvicorn, services.control.main:app, --host, 0.0.0.0, --port, "8000"]
+    environment:
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
+      OIDC_ISSUER: http://localhost:8080/realms/saga-heal
+      OIDC_AUDIENCE: saga-heal
+      OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:8000:8000"]
+  order:
+    build: .
+    command: [uvicorn, services.order.main:app, --host, 0.0.0.0, --port, "8000"]
+    environment:
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
+      ORDER_DATABASE_URL: postgresql+psycopg://svc_order:${APP_DB_PASSWORD:?run setup}@postgres/svc_order
+      OIDC_ISSUER: http://localhost:8080/realms/saga-heal
+      OIDC_AUDIENCE: saga-heal
+      OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:8001:8000"]
+  payment:
+    build: .
+    command: [uvicorn, services.payment.main:app, --host, 0.0.0.0, --port, "8000"]
+    environment:
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
+      PAYMENT_DATABASE_URL: postgresql+psycopg://svc_payment:${APP_DB_PASSWORD:?run setup}@postgres/svc_payment
+      OIDC_ISSUER: http://localhost:8080/realms/saga-heal
+      OIDC_AUDIENCE: saga-heal
+      OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:8002:8000"]
+  inventory:
+    build: .
+    command: [uvicorn, services.inventory.main:app, --host, 0.0.0.0, --port, "8000"]
+    environment:
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
+      INVENTORY_DATABASE_URL: postgresql+psycopg://svc_inventory:${APP_DB_PASSWORD:?run setup}@postgres/svc_inventory
+      OIDC_ISSUER: http://localhost:8080/realms/saga-heal
+      OIDC_AUDIENCE: saga-heal
+      OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:8003:8000"]
+  shipping:
+    build: .
+    command: [uvicorn, services.shipping.main:app, --host, 0.0.0.0, --port, "8000"]
+    environment:
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
+      SHIPPING_DATABASE_URL: postgresql+psycopg://svc_shipping:${APP_DB_PASSWORD:?run setup}@postgres/svc_shipping
+      OIDC_ISSUER: http://localhost:8080/realms/saga-heal
+      OIDC_AUDIENCE: saga-heal
+      OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:8004:8000"]
+volumes:
+  db:
