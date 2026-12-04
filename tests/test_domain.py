@@ -31,3 +31,11 @@ def test_approval_binding():
 def test_transitions():
     assert allows_transition('payment','captured','refunded')
     assert not allows_transition('payment','refunded','captured')
+
+
+def test_missing_effect_parameters_fail_closed():
+    p = fixture()
+    state = dict(id=p.entity_id, tenant_id=p.tenant_id, saga_id=p.saga_id, version=1)
+    for action, status in [(Action.REFUND_CAPTURE, "captured"), (Action.RELEASE_RESERVATION, "reserved")]:
+        plan = p.model_copy(update={"proposed_action": action, "amount_minor": None})
+        assert validate(plan, dict(state, state=status), set(p.evidence_ids), p.tenant_id)

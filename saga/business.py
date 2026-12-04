@@ -4,7 +4,6 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, Depends, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 from saga.auth import identity, authorize
 from saga.db import transaction, engine
 from saga.domain import Event
@@ -47,6 +46,10 @@ def application(service: str):
             authorize(auth_db, claims, tenant, "propose")
         if service != "order" and body.order_id is None:
             raise HTTPException(422, "order_id required")
+        if service == "payment" and body.amount_minor <= 0:
+            raise HTTPException(422, "positive capture amount required")
+        if service == "inventory" and not body.sku.strip():
+            raise HTTPException(422, "sku required")
         fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
         with transaction(service, tenant) as db:
             # Serialize identical operation IDs before checking stored response.
@@ -66,7 +69,7 @@ def application(service: str):
             record = uuid4()
             state, event_type = INITIAL[service]
             response = {"id":str(record),"saga_id":str(body.saga_id),"state":state,"version":1,
-                        "amount_minor":body.amount_minor,"quantity":body.quantity,"sku":body.sku,
+                        "currency":body.currency,"amount_minor":body.amount_minor,"quantity":body.quantity,"sku":body.sku,
                         "order_id":str(body.order_id) if body.order_id else None}
             db.execute(text("INSERT INTO records(id,tenant_id,saga_id,state,version,data) VALUES(:id,:t,:s,:st,1,CAST(:d AS jsonb))"),
                        {"id":record,"t":tenant,"s":body.saga_id,"st":state,"d":json.dumps(response)})
@@ -88,4 +91,17 @@ def application(service: str):
             if row is None:
                 raise HTTPException(404, "record not found")
             return row
+    @app.get("/v1/tenants/{tenant}/operations/{operation}")
+    def operation_status(tenant: UUID, operation: UUID, claims: dict = Depends(identity)):
+        with transaction("control", tenant) as auth_db:
+            authorize(auth_db, claims, tenant, "read")
+        with transaction(service, tenant) as db:
+            response = db.execute(
+                text("SELECT response FROM operations WHERE tenant_id=:tenant AND id=:operation"),
+                {"tenant": tenant, "operation": operation},
+            ).scalar_one_or_none()
+            if response is None:
+                raise HTTPException(404, "no committed operation")
+            return {"operation_id": operation, "status": "committed", "response": response}
+
     return app
