@@ -22,6 +22,26 @@ from saga.workflow import RecoverApprovedOperation
 router = APIRouter(prefix="/session/tenants/{tenant}")
 
 
+@router.get("/observability")
+async def observability(tenant: UUID, request: Request):
+    import asyncio
+    from datetime import datetime, timezone
+    from fastapi.responses import JSONResponse
+    claims = session_claims(request)
+    with transaction("control", tenant) as db:
+        authorize(db, claims, tenant, "read")
+    async with httpx.AsyncClient(timeout=2) as client:
+        async def probe(service):
+            try:
+                response = await client.get(f"http://{service}:8000/health/ready")
+                return {"id": service, "state": "ready" if response.status_code == 200 else "not_ready",
+                        "created_at": datetime.now(timezone.utc).isoformat()}
+            except httpx.HTTPError:
+                return {"id": service, "state": "unreachable", "created_at": datetime.now(timezone.utc).isoformat()}
+        rows = await asyncio.gather(*(probe(name) for name in ("control", "order", "payment", "inventory", "shipping")))
+    return JSONResponse(rows, headers={"Cache-Control": "no-store"})
+
+
 class OrderInput(BaseModel):
     saga_id: UUID
     sku: str = Field(min_length=1,max_length=100)
@@ -72,12 +92,17 @@ def timeline(tenant: UUID, saga: UUID, request: Request):
                     "WHERE i.tenant_id=:t AND n.data->>'saga_id'=:sid ORDER BY i.created_at DESC"),args).mappings().all()
         plans = db.execute(text("SELECT id,data FROM plans WHERE tenant_id=:t AND data->'proposal'->>'saga_id'=:sid "
                                 "ORDER BY created_at DESC"),args).mappings().all()
+        approvals = db.execute(text("SELECT a.id,a.state,a.created_at,a.data FROM approvals a JOIN plans p "
+                                    "ON p.tenant_id=a.tenant_id AND p.id=a.id "
+                                    "WHERE a.tenant_id=:t AND p.data->\'proposal\'->>\'saga_id\'=:sid "
+                                    "ORDER BY a.created_at DESC,a.id"),args).mappings().all()
         role = db.execute(text("SELECT role FROM memberships WHERE tenant_id=:t AND issuer=:i AND subject=:sub"),
                           dict(args,i=claims["iss"],sub=claims["sub"])).scalar_one()
         indexed = db.execute(text("SELECT count(*) FROM documents WHERE tenant_id=:t AND state='indexed'"),args).scalar_one()
         return {"state":state or "awaiting order event","role":role,"indexed":indexed,"events":events,
                 "incidents":[dict(r) for r in incidents],"evidence":[dict(r) for r in facts],
-                "investigations":[dict(r) for r in studies],"plans":[dict(r) for r in plans]}
+                "investigations":[dict(r) for r in studies],"plans":[dict(r) for r in plans],
+                 "approvals":[dict(r) for r in approvals]}
 
 
 @router.post("/investigate/{incident}")

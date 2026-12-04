@@ -1,4 +1,8 @@
 .env
+.env.*
+.local
+reports
+reports-requirements.tmp
 .venv
 .git
 web/node_modules
