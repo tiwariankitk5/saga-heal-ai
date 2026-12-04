@@ -88,3 +88,18 @@ def approve(tenant: UUID, plan_id: UUID, plan_hash: str, claims=Depends(identity
         db.execute(text("INSERT INTO audit(id,tenant_id,state,data) VALUES(:id,:t,'plan_approved',CAST(:d AS jsonb))"),
                    {"id":uuid4(),"t":tenant,"d":json.dumps(data)})
     return data
+
+
+@router.get("/{plan_id}/binding")
+def binding(tenant: UUID, plan_id: UUID, claims=Depends(identity)):
+    with transaction("control",tenant) as db:
+        authorize(db,claims,tenant,"approve")
+        row = db.execute(text("SELECT a.data AS approval,p.data AS plan FROM approvals a JOIN plans p "
+                              "ON p.tenant_id=a.tenant_id AND p.id=a.id WHERE p.tenant_id=:t AND p.id=:id "
+                              "AND CAST(a.data->>'expires_at' AS timestamptz)>clock_timestamp()"),
+                         {"t":tenant,"id":plan_id}).mappings().first()
+        if not row or row["approval"]["approver"] != actor(claims):
+            raise HTTPException(403,"active independent approval required")
+        plan = Proposal.model_validate(row["plan"]["proposal"])
+        check_evidence(db,tenant,plan)
+        return dict(row["approval"],proposal=plan.model_dump(mode="json"))
