@@ -7,6 +7,7 @@ from sqlalchemy import text
 from saga.auth import identity, authorize
 from saga.db import transaction, engine
 from saga.domain import Event
+from saga.metrics import instrument
 
 class Create(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -25,6 +26,7 @@ INITIAL = {"order": ("pending", "OrderCreated"), "payment": ("captured", "Paymen
 
 def application(service: str):
     app = FastAPI(title=service)
+    instrument(app, service)
 
     @app.get("/health/live")
     def live():
