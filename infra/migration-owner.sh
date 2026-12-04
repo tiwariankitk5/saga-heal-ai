@@ -1,7 +1,7 @@
 #!/bin/bash
 # A one-time administrative step for databases bootstrapped before Alembic.
 set -euo pipefail
-admin=(psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER")
+admin=(psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}")
 "${admin[@]}" -d postgres -v pw="$MIGRATION_PASSWORD" <<'SQL'
 SELECT format('CREATE ROLE saga_migrator LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS', :'pw')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='saga_migrator') \gexec
