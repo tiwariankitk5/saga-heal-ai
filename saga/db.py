@@ -6,8 +6,13 @@ from sqlalchemy.orm import Session
 
 @lru_cache(maxsize=10)
 def engine(service: str):
+    production = os.getenv("ENVIRONMENT") == "production"
+    connect_args = {"connect_timeout": 5}
+    if production:
+        connect_args["sslmode"] = "verify-full"
     return create_engine(os.environ[service.upper()+"_DATABASE_URL"], pool_pre_ping=True,
-                         pool_size=5, max_overflow=5, connect_args={"connect_timeout":5})
+                         pool_size=2 if production else 5, max_overflow=1 if production else 5,
+                         pool_timeout=10, pool_recycle=300, connect_args=connect_args)
 
 @contextmanager
 def transaction(service, tenant):

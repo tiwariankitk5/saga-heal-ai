@@ -11,7 +11,9 @@ from saga.plans import router as plan_router
 from saga.incidents import router as incident_router
 from saga.knowledge import router as knowledge_router
 
-app = FastAPI(title="SAGA-HEAL control plane")
+from saga.cloud_runtime import lifespan
+
+app = FastAPI(title="SAGA-HEAL control plane", lifespan=lifespan)
 
 instrument(app, "control")
 app.include_router(console_router)
@@ -24,10 +26,18 @@ app.include_router(plan_router)
 def ready():
     from saga.db import engine
     try:
+        from saga.cloud_runtime import enabled
         with engine("control").connect() as db:
             db.execute(text("SELECT 1 FROM memberships LIMIT 0"))
+        if enabled():
+            from saga.session import store
+            for service in ("order", "payment", "inventory", "shipping"):
+                with engine(service).connect() as db:
+                    db.execute(text("SELECT 1 FROM records LIMIT 0"))
+            if not store().ping():
+                raise RuntimeError("session store unavailable")
     except Exception:
-        raise HTTPException(503, "database unavailable") from None
+        raise HTTPException(503, "required database or session store unavailable") from None
     return {"status": "ready"}
 
 @app.get("/health/live")

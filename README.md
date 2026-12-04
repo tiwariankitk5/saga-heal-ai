@@ -101,5 +101,6 @@ Benchmark runners: scripts/evaluate_diagnosis.py and scripts/evaluate_retrieval.
 - [Architecture and trust boundaries](docs/ARCHITECTURE.md)
 - [Measured test results](docs/TEST_RESULTS.md)
 - [Deferred enterprise work](docs/DEFERRED.md)
+- [Cloud operations and resilience](docs/CLOUD_OPERATIONS.md)
 
 This is a locally verified portfolio implementation, not a certified production payment system. Public HTTPS deployment, comprehensive security review, backup restoration, larger holdout evaluation, and sustained load/chaos testing remain release work.

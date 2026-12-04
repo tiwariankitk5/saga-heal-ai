@@ -26,8 +26,12 @@ def apply(binding: dict) -> dict:
 
 @activity.defn(name="verify_approved_effect")
 def verify(binding: dict) -> dict:
-    tenant, plan = UUID(binding["tenant_id"]), UUID(binding["plan_id"])
-    with transaction(os.environ["RECOVERY_SERVICE"],tenant) as db:
+    return verify_effect(os.environ["RECOVERY_SERVICE"], UUID(binding["tenant_id"]), UUID(binding["plan_id"]))
+
+
+def verify_effect(service: str, tenant: UUID, plan: UUID) -> dict:
+    """Verify the committed effect using service-owned data."""
+    with transaction(service,tenant) as db:
         result = db.execute(text("SELECT o.response FROM recovery_grants g "
             "JOIN operations o ON o.tenant_id=g.tenant_id AND o.id=g.operation_id "
             "JOIN records r ON r.tenant_id=g.tenant_id AND r.id=CAST(g.proposal->>'entity_id' AS uuid) "

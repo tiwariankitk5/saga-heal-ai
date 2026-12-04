@@ -30,6 +30,21 @@ async def observability(tenant: UUID, request: Request):
     claims = session_claims(request)
     with transaction("control", tenant) as db:
         authorize(db, claims, tenant, "read")
+    from saga.cloud_runtime import enabled
+    if enabled():
+        from saga.db import engine
+        def probe_db(service):
+            try:
+                with engine(service).connect() as db:
+                    db.execute(text("SELECT 1"))
+                state = "ready"
+            except Exception:
+                state = "unreachable"
+            return {"id": service, "state": state,
+                    "created_at": datetime.now(timezone.utc).isoformat()}
+        rows = await asyncio.gather(*(asyncio.to_thread(probe_db, name)
+                                     for name in ("control", "order", "payment", "inventory", "shipping")))
+        return JSONResponse(rows, headers={"Cache-Control": "no-store"})
     async with httpx.AsyncClient(timeout=2) as client:
         async def probe(service):
             try:
@@ -65,9 +80,15 @@ def access_header(request):
 
 @router.post("/journeys",status_code=201)
 def order(tenant: UUID, body: OrderInput, request: Request):
-    browser_action(request)
+    claims = browser_action(request)
     payload = dict(body.model_dump(mode="json"),operation_id=str(uuid5(body.saga_id,"order")),
                    correlation_id=str(body.saga_id))
+    from saga.cloud_runtime import enabled
+    if enabled():
+        from saga.business import Create, create_record
+        with transaction("control",tenant) as db:
+            authorize(db,claims,tenant,"propose")
+        return create_record("order",tenant,Create.model_validate(payload))
     response = httpx.post(f"http://order:8000/v1/tenants/{tenant}/records",json=payload,
                           headers=access_header(request),timeout=10)
     if response.status_code != 201:
@@ -126,6 +147,11 @@ async def recover(tenant: UUID, plan_id: UUID, body: Consent, request: Request):
         if action != "REFUND_CAPTURE":
             raise HTTPException(409,"unsupported showcase recovery")
     approve(tenant,plan_id,body.plan_hash,claims)
+    from saga.cloud_runtime import enabled, enqueue_recovery
+    if enabled():
+        from starlette.concurrency import run_in_threadpool
+        await run_in_threadpool(enqueue_recovery,tenant,plan_id,claims)
+        return {"workflow_id":f"refund-{tenant}-{plan_id}","state":"submitted"}
     async with httpx.AsyncClient(timeout=8) as api:
         registered = await api.post(f"http://payment:8000/v1/tenants/{tenant}/grants/{plan_id}",headers=headers)
     if registered.status_code != 200:

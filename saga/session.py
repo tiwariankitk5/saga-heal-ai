@@ -45,10 +45,19 @@ def login():
     state, verifier, browser = (secrets.token_urlsafe(32) for _ in range(3))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     store().setex(f"login:{browser}:{state}", 300, verifier)
-    query = urlencode(dict(client_id=os.environ["OIDC_AUDIENCE"], response_type="code", scope="openid", prompt="login",
-                           redirect_uri=origin()+"/session/callback", state=state,
-                           code_challenge=challenge, code_challenge_method="S256"))
-    response = RedirectResponse(os.environ["OIDC_ISSUER"]+"/protocol/openid-connect/auth?"+query)
+    provider = os.getenv("OIDC_PROVIDER", "keycloak")
+    params = dict(client_id=os.environ["OIDC_AUDIENCE"], response_type="code", scope="openid", prompt="login",
+                  redirect_uri=origin()+"/session/callback", state=state,
+                  code_challenge=challenge, code_challenge_method="S256")
+    issuer = os.environ["OIDC_ISSUER"].rstrip("/")
+    if provider == "auth0":
+        params.update(client_id=os.environ["OIDC_CLIENT_ID"], audience=os.environ["OIDC_AUDIENCE"])
+        endpoint = issuer + "/authorize"
+    elif provider == "keycloak":
+        endpoint = issuer + "/protocol/openid-connect/auth"
+    else:
+        raise HTTPException(503, "unsupported identity provider")
+    response = RedirectResponse(endpoint+"?"+urlencode(params))
     cookie(response, "saga_login", browser, 300)
     return response
 
@@ -61,6 +70,8 @@ def callback(request: Request, code: str, state: str):
         raise HTTPException(400, "login expired or invalid")
     params = dict(grant_type="authorization_code", code=code, client_id=os.environ["OIDC_AUDIENCE"],
                   redirect_uri=origin()+"/session/callback", code_verifier=verifier)
+    if os.getenv("OIDC_PROVIDER", "keycloak") == "auth0":
+        params.update(client_id=os.environ["OIDC_CLIENT_ID"], client_secret=os.environ["OIDC_CLIENT_SECRET"])
     try:
         response = httpx.post(os.environ["OIDC_TOKEN_URL"], data=params, timeout=8)
         response.raise_for_status()

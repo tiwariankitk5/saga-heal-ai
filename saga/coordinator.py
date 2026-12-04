@@ -11,7 +11,7 @@ from sqlalchemy import text
 from saga.business import INITIAL, Create, create_record
 from saga.db import engine, transaction
 from saga.domain import Event
-from saga.events import publish_batch
+from saga.events import kafka_config, publish_batch
 from saga.recovery import EFFECTS
 
 SOURCES = {event: service for service, (_, event) in INITIAL.items()}
@@ -94,13 +94,13 @@ def advance(service, event):
 
 
 
-def publish_forever(service):
-    consumer = Consumer({"bootstrap.servers":os.environ["KAFKA_BOOTSTRAP_SERVERS"],"group.id":"saga-step-"+service,
+def publish_forever(service, stop=None):
+    consumer = Consumer({**kafka_config(os.environ["KAFKA_BOOTSTRAP_SERVERS"]),"group.id":"saga-step-"+service,
                          "auto.offset.reset":"earliest","enable.auto.commit":False,"enable.auto.offset.store":False})
     consumer.subscribe([TOPIC])
     next_publish = 0
     try:
-        while True:
+        while stop is None or not stop.is_set():
             if time.monotonic() >= next_publish:
                 with engine("control").connect() as db:
                     tenants = db.execute(text("SELECT id FROM tenants")).scalars().all()
@@ -124,14 +124,14 @@ def publish_forever(service):
         consumer.close()
 
 
-def consume_forever():
+def consume_forever(stop=None):
     bootstrap = os.environ["KAFKA_BOOTSTRAP_SERVERS"]
-    consumer = Consumer({"bootstrap.servers":bootstrap,"group.id":"saga-projection-v1","auto.offset.reset":"earliest",
+    consumer = Consumer({**kafka_config(bootstrap),"group.id":"saga-projection-v1","auto.offset.reset":"earliest",
                          "enable.auto.commit":False,"enable.auto.offset.store":False})
-    producer = Producer({"bootstrap.servers":bootstrap,"enable.idempotence":True,"message.timeout.ms":10000})
+    producer = Producer({**kafka_config(bootstrap),"enable.idempotence":True,"message.timeout.ms":10000})
     consumer.subscribe([TOPIC])
     try:
-        while True:
+        while stop is None or not stop.is_set():
             message = consumer.poll(1)
             if message is None:
                 continue
