@@ -54,6 +54,7 @@ services:
       - ./infra/realm.json:/opt/keycloak/data/import/realm.json:ro
     ports: ["127.0.0.1:8080:8080"]
   migrate:
+    image: saga-heal-api:local
     build: .
     command: [python, scripts/migrate.py]
     environment:
@@ -61,7 +62,8 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
   control:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     command: [uvicorn, services.control.main:app, --no-access-log, --host, 0.0.0.0, --port, "8000"]
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -78,7 +80,8 @@ services:
       migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8000:8000"]
   order:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     command: [uvicorn, services.order.main:app, --host, 0.0.0.0, --port, "8000"]
     environment:
       CONTROL_DATABASE_URL: postgresql+psycopg://svc_order:${ORDER_DB_PASSWORD:?run setup}@postgres/svc_control
@@ -90,7 +93,8 @@ services:
       migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8001:8000"]
   payment:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     command: [uvicorn, services.payment.main:app, --host, 0.0.0.0, --port, "8000"]
     environment:
       CONTROL_DATABASE_URL: postgresql+psycopg://svc_payment:${PAYMENT_DB_PASSWORD:?run setup}@postgres/svc_control
@@ -102,7 +106,8 @@ services:
       migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8002:8000"]
   inventory:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     command: [uvicorn, services.inventory.main:app, --host, 0.0.0.0, --port, "8000"]
     environment:
       CONTROL_DATABASE_URL: postgresql+psycopg://svc_inventory:${INVENTORY_DB_PASSWORD:?run setup}@postgres/svc_control
@@ -114,7 +119,8 @@ services:
       migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8003:8000"]
   shipping:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     command: [uvicorn, services.shipping.main:app, --host, 0.0.0.0, --port, "8000"]
     environment:
       CONTROL_DATABASE_URL: postgresql+psycopg://svc_shipping:${SHIPPING_DB_PASSWORD:?run setup}@postgres/svc_control
@@ -126,7 +132,8 @@ services:
       migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8004:8000"]
   coordinator:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     restart: on-failure:5
     command: [python, -m, saga.coordinator]
     environment:
@@ -136,7 +143,8 @@ services:
       migrate: {condition: service_completed_successfully}
       kafka: {condition: service_started}
   order-publisher:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     restart: on-failure:5
     command: [python, -m, saga.coordinator, order]
     environment:
@@ -147,7 +155,8 @@ services:
       migrate: {condition: service_completed_successfully}
       kafka: {condition: service_started}
   payment-publisher:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     restart: on-failure:5
     command: [python, -m, saga.coordinator, payment]
     environment:
@@ -158,7 +167,8 @@ services:
       migrate: {condition: service_completed_successfully}
       kafka: {condition: service_started}
   inventory-publisher:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     restart: on-failure:5
     command: [python, -m, saga.coordinator, inventory]
     environment:
@@ -169,7 +179,8 @@ services:
       migrate: {condition: service_completed_successfully}
       kafka: {condition: service_started}
   shipping-publisher:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     restart: on-failure:5
     command: [python, -m, saga.coordinator, shipping]
     environment:
@@ -180,7 +191,8 @@ services:
       migrate: {condition: service_completed_successfully}
       kafka: {condition: service_started}
   ingestion:
-    build: .
+    image: saga-heal-api:local
+    pull_policy: never
     command: [python, -m, saga.knowledge]
     mem_limit: 512m
     pids_limit: 64
