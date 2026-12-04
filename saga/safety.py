@@ -30,10 +30,10 @@ def validate(plan: Proposal, state: dict, evidence_ids: set[UUID], tenant: UUID)
     if not set(plan.evidence_ids) <= evidence_ids:
         errors.append("unknown evidence")
     if plan.proposed_action == Action.REFUND_CAPTURE:
-        if state.get("state") != "captured" or plan.amount_minor != state.get("amount_minor"):
+        if state.get("state") != "captured" or plan.amount_minor is None or plan.amount_minor != state.get("amount_minor"):
             errors.append("refund must match active full capture")
     elif plan.proposed_action == Action.RELEASE_RESERVATION:
-        if state.get("state") != "reserved" or plan.quantity != state.get("quantity"):
+        if state.get("state") != "reserved" or plan.quantity is None or plan.quantity != state.get("quantity"):
             errors.append("release must match active reservation")
     elif plan.proposed_action == Action.CANCEL_ORDER:
         if state.get("state") != "pending":
