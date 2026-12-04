@@ -3,7 +3,12 @@ services:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run setup}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run setup}
+      TEMPORAL_PASSWORD: ${TEMPORAL_PASSWORD:?run setup}
+      CONTROL_DB_PASSWORD: ${CONTROL_DB_PASSWORD:?run setup}
+      ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD:?run setup}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?run setup}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?run setup}
+      SHIPPING_DB_PASSWORD: ${SHIPPING_DB_PASSWORD:?run setup}
     volumes:
       - db:/var/lib/postgresql/data
       - ./infra/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
@@ -31,8 +36,9 @@ services:
     environment:
       DB: postgres12
       DB_PORT: 5432
-      POSTGRES_USER: postgres
-      POSTGRES_PWD: ${POSTGRES_PASSWORD:?run setup}
+      POSTGRES_USER: temporal
+      SKIP_DB_CREATE: 'true'
+      POSTGRES_PWD: ${TEMPORAL_PASSWORD:?run setup}
       POSTGRES_SEEDS: postgres
     depends_on:
       postgres: {condition: service_healthy}
@@ -50,7 +56,7 @@ services:
     build: .
     command: [uvicorn, services.control.main:app, --host, 0.0.0.0, --port, "8000"]
     environment:
-      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${CONTROL_DB_PASSWORD:?run setup}@postgres/svc_control
       OIDC_ISSUER: http://localhost:8080/realms/saga-heal
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
@@ -61,8 +67,8 @@ services:
     build: .
     command: [uvicorn, services.order.main:app, --host, 0.0.0.0, --port, "8000"]
     environment:
-      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
-      ORDER_DATABASE_URL: postgresql+psycopg://svc_order:${APP_DB_PASSWORD:?run setup}@postgres/svc_order
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_order:${ORDER_DB_PASSWORD:?run setup}@postgres/svc_control
+      ORDER_DATABASE_URL: postgresql+psycopg://svc_order:${ORDER_DB_PASSWORD:?run setup}@postgres/svc_order
       OIDC_ISSUER: http://localhost:8080/realms/saga-heal
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
@@ -73,8 +79,8 @@ services:
     build: .
     command: [uvicorn, services.payment.main:app, --host, 0.0.0.0, --port, "8000"]
     environment:
-      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
-      PAYMENT_DATABASE_URL: postgresql+psycopg://svc_payment:${APP_DB_PASSWORD:?run setup}@postgres/svc_payment
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_payment:${PAYMENT_DB_PASSWORD:?run setup}@postgres/svc_control
+      PAYMENT_DATABASE_URL: postgresql+psycopg://svc_payment:${PAYMENT_DB_PASSWORD:?run setup}@postgres/svc_payment
       OIDC_ISSUER: http://localhost:8080/realms/saga-heal
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
@@ -85,8 +91,8 @@ services:
     build: .
     command: [uvicorn, services.inventory.main:app, --host, 0.0.0.0, --port, "8000"]
     environment:
-      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
-      INVENTORY_DATABASE_URL: postgresql+psycopg://svc_inventory:${APP_DB_PASSWORD:?run setup}@postgres/svc_inventory
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_inventory:${INVENTORY_DB_PASSWORD:?run setup}@postgres/svc_control
+      INVENTORY_DATABASE_URL: postgresql+psycopg://svc_inventory:${INVENTORY_DB_PASSWORD:?run setup}@postgres/svc_inventory
       OIDC_ISSUER: http://localhost:8080/realms/saga-heal
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
@@ -97,8 +103,8 @@ services:
     build: .
     command: [uvicorn, services.shipping.main:app, --host, 0.0.0.0, --port, "8000"]
     environment:
-      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${APP_DB_PASSWORD:?run setup}@postgres/svc_control
-      SHIPPING_DATABASE_URL: postgresql+psycopg://svc_shipping:${APP_DB_PASSWORD:?run setup}@postgres/svc_shipping
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_shipping:${SHIPPING_DB_PASSWORD:?run setup}@postgres/svc_control
+      SHIPPING_DATABASE_URL: postgresql+psycopg://svc_shipping:${SHIPPING_DB_PASSWORD:?run setup}@postgres/svc_shipping
       OIDC_ISSUER: http://localhost:8080/realms/saga-heal
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
