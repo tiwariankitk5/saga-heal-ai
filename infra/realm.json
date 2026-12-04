@@ -9,7 +9,7 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "redirectUris": [
-        "http://localhost:3000/*"
+        "http://localhost:3000/session/callback"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256"

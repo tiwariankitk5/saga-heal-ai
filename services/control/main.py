@@ -4,7 +4,21 @@ from sqlalchemy import text
 from saga.auth import identity, authorize
 from saga.db import transaction
 
+from saga.session import router as session_router
+
 app = FastAPI(title="SAGA-HEAL control plane")
+
+app.include_router(session_router)
+
+@app.get("/health/ready")
+def ready():
+    from saga.db import engine
+    try:
+        with engine("control").connect() as db:
+            db.execute(text("SELECT 1 FROM memberships LIMIT 0"))
+    except Exception:
+        raise HTTPException(503, "database unavailable") from None
+    return {"status": "ready"}
 
 @app.get("/health/live")
 def live():
@@ -21,7 +35,7 @@ def overview(tenant: UUID, claims: dict = Depends(identity)):
 
 @app.get("/v1/tenants/{tenant}/{resource}")
 def list_records(tenant: UUID, resource: str, limit: int = 50, claims: dict = Depends(identity)):
-    if resource not in {"sagas", "incidents", "evidence", "plans", "approvals", "audit", "evaluations"}:
+    if resource not in {"sagas", "incidents", "evidence", "plans", "approvals", "audit", "evaluations", "documents", "investigations", "recovery_attempts"}:
         raise HTTPException(404)
     if not 1 <= limit <= 100:
         raise HTTPException(422)
