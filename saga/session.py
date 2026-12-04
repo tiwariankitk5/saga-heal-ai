@@ -110,5 +110,5 @@ def read_resource(tenant: UUID, resource: str, request: Request):
         raise HTTPException(404)
     claims = session_claims(request)
     rows = overview(tenant, claims) if resource == "overview" else list_records(tenant, resource, 50, claims)
-    from fastapi.encoders import timeable_encoder
+    from fastapi.encoders import jsonable_encoder
     return JSONResponse(jsonable_encoder(rows), headers={"Cache-Control": "no-store"})
