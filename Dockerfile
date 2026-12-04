@@ -8,6 +8,9 @@ WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY saga saga
 COPY services services
+COPY alembic.ini .
+COPY migrations migrations
+COPY scripts/migrate.py scripts/migrate.py
 RUN useradd -u 10001 -m app
 USER app
 ENV PATH="/app/.venv/bin:$PATH"

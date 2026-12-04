@@ -50,3 +50,5 @@ CREATE DATABASE temporal OWNER temporal;
 CREATE DATABASE temporal_visibility OWNER temporal;
 REVOKE ALL ON DATABASE temporal, temporal_visibility FROM PUBLIC;
 SQL
+
+bash /schemas/migration-owner.sh
