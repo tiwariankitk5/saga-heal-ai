@@ -12,8 +12,10 @@ from saga.business import INITIAL
 from saga.db import engine, transaction
 from saga.domain import Event
 from saga.events import publish_batch
+from saga.recovery import EFFECTS
 
 SOURCES = {event: service for service, (_, event) in INITIAL.items()}
+SOURCES.update({event: service for service, _, event in EFFECTS.values()})
 TOPIC = "saga.domain.v1"
 DLQ = "saga.domain.dead.v1"
 

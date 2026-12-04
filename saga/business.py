@@ -8,6 +8,7 @@ from saga.auth import identity, authorize
 from saga.db import transaction, engine
 from saga.domain import Event
 from saga.metrics import instrument
+from saga.recovery import routes as recovery_routes
 
 class Create(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -27,6 +28,8 @@ INITIAL = {"order": ("pending", "OrderCreated"), "payment": ("captured", "Paymen
 def application(service: str):
     app = FastAPI(title=service)
     instrument(app, service)
+    if service in {"payment","order","inventory"}:
+        recovery_routes(app, service)
 
     @app.get("/health/live")
     def live():
