@@ -5,11 +5,7 @@ from sqlalchemy import text
 from saga.db import transaction
 
 
-def embed(texts: list[str]) -> list[list[float]]:
-    from openai import OpenAI
-    client=OpenAI(timeout=20,max_retries=1)
-    response=client.embeddings.create(model=os.getenv('EMBEDDING_MODEL','text-embedding-3-small'),input=texts,dimensions=1536)
-    return [item.embedding for item in sorted(response.data,key=lambda item:item.index)]
+from saga.providers import embedding_model, vectors
 
 
 def split_text(content: str, size=1200, overlap=150):
@@ -42,7 +38,7 @@ def ingest(tenant, raw: bytes, extension: str):
     import json
     content = parse_document(raw, extension)
     doc = uuid4()
-    model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    model = embedding_model()
     with transaction("control", tenant) as db:
         db.execute(text("INSERT INTO documents(id,tenant_id,state,data) VALUES(:id,:t,'indexed',CAST(:d AS jsonb))"),
                    {"id": doc, "t": tenant, "d": json.dumps({"sha256": hashlib.sha256(raw).hexdigest(), "model": model})})
@@ -52,10 +48,10 @@ def ingest(tenant, raw: bytes, extension: str):
 
 def insert_chunks(db, tenant, document, content):
     chunks = split_text(content)
-    model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    model = embedding_model()
     for offset in range(0, len(chunks), 32):
         batch = chunks[offset:offset + 32]
-        for chunk, vector in zip(batch, embed(batch), strict=True):
+        for chunk, vector in zip(batch, vectors(batch), strict=True):
             db.execute(text("INSERT INTO chunks(id,tenant_id,document_id,content,embedding,model) "
                             "VALUES(:id,:t,:d,:c,CAST(:v AS vector),:m)"),
                        {"id": uuid4(), "t": tenant, "d": document, "c": chunk, "v": str(vector), "m": model})
@@ -64,7 +60,7 @@ def insert_chunks(db, tenant, document, content):
 def retrieve(tenant, query: str, k=5):
     if not 1<=k<=20 or not 1<=len(query)<=2000:
         raise ValueError('invalid query')
-    v=embed([query])[0]; model=os.getenv('EMBEDDING_MODEL','text-embedding-3-small')
+    v=vectors([query],query=True)[0]; model=embedding_model()
     with transaction('control',tenant) as db:
         args={'t':tenant,'v':str(v),'q':query,'m':model,'n':min(50,k*4)}
         base="FROM chunks c JOIN documents d ON d.id=c.document_id AND d.tenant_id=c.tenant_id WHERE c.tenant_id=:t AND d.state='indexed' AND c.model=:m"
