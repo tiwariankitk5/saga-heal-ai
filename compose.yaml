@@ -125,6 +125,60 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8004:8000"]
+  coordinator:
+    build: .
+    restart: on-failure:5
+    command: [python, -m, saga.coordinator]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${CONTROL_DB_PASSWORD:?run setup}@postgres/svc_control
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      kafka: {condition: service_started}
+  order-publisher:
+    build: .
+    restart: on-failure:5
+    command: [python, -m, saga.coordinator, order]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_order:${ORDER_DB_PASSWORD:?run setup}@postgres/svc_control
+      ORDER_DATABASE_URL: postgresql+psycopg://svc_order:${ORDER_DB_PASSWORD:?run setup}@postgres/svc_order
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      kafka: {condition: service_started}
+  payment-publisher:
+    build: .
+    restart: on-failure:5
+    command: [python, -m, saga.coordinator, payment]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_payment:${PAYMENT_DB_PASSWORD:?run setup}@postgres/svc_control
+      PAYMENT_DATABASE_URL: postgresql+psycopg://svc_payment:${PAYMENT_DB_PASSWORD:?run setup}@postgres/svc_payment
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      kafka: {condition: service_started}
+  inventory-publisher:
+    build: .
+    restart: on-failure:5
+    command: [python, -m, saga.coordinator, inventory]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_inventory:${INVENTORY_DB_PASSWORD:?run setup}@postgres/svc_control
+      INVENTORY_DATABASE_URL: postgresql+psycopg://svc_inventory:${INVENTORY_DB_PASSWORD:?run setup}@postgres/svc_inventory
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      kafka: {condition: service_started}
+  shipping-publisher:
+    build: .
+    restart: on-failure:5
+    command: [python, -m, saga.coordinator, shipping]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CONTROL_DATABASE_URL: postgresql+psycopg://svc_shipping:${SHIPPING_DB_PASSWORD:?run setup}@postgres/svc_control
+      SHIPPING_DATABASE_URL: postgresql+psycopg://svc_shipping:${SHIPPING_DB_PASSWORD:?run setup}@postgres/svc_shipping
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      kafka: {condition: service_started}
   ingestion:
     build: .
     command: [python, -m, saga.knowledge]
