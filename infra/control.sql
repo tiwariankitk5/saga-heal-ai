@@ -1,0 +1,15 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE TABLE tenants(id uuid PRIMARY KEY, name text NOT NULL);
+CREATE TABLE memberships(tenant_id uuid REFERENCES tenants(id), issuer text NOT NULL, subject text NOT NULL, role text NOT NULL CHECK(role IN ('viewer','operator','approver','administrator')), PRIMARY KEY(tenant_id,issuer,subject));
+CREATE TABLE sagas(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE incidents(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE evidence(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE plans(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE approvals(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE recovery_attempts(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE audit(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE evaluations(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE documents(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE investigations(id uuid PRIMARY KEY,tenant_id uuid NOT NULL REFERENCES tenants(id),state text NOT NULL,data jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE chunks(id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), document_id uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE, content text NOT NULL, embedding vector(1536) NOT NULL, model text NOT NULL);
+CREATE INDEX chunks_fts ON chunks USING gin(to_tsvector('english',content));

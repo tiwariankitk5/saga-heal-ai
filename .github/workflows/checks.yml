@@ -1,0 +1,15 @@
+name: Baseline checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - run: uv run pytest -q
+      - run: uv run python -m compileall -q saga services
+      - run: python scripts/setup.py
+      - run: docker compose config --quiet

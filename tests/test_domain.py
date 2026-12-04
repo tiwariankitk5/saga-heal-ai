@@ -1,0 +1,33 @@
+from uuid import uuid4
+from datetime import datetime, timedelta, timezone
+from saga.domain import Proposal, Action, Role, allows_transition
+from saga.safety import validate, digest, ApprovalBinding, approval_errors
+
+def fixture():
+    return Proposal(plan_id=uuid4(),tenant_id=uuid4(),incident_id=uuid4(),saga_id=uuid4(),evidence_revision=1,
+                    proposed_action=Action.REFUND_CAPTURE,entity_id=uuid4(),expected_version=1,
+                    operation_id=uuid4(),amount_minor=100,evidence_ids=[uuid4()],reasoning_summary="test")
+
+def test_valid_refund_dry_run():
+    p=fixture()
+    state=dict(id=p.entity_id,tenant_id=p.tenant_id,saga_id=p.saga_id,version=1,state="captured",amount_minor=100)
+    assert validate(p,state,set(p.evidence_ids),p.tenant_id)==[]
+    state['version']=2
+    assert 'stale version' in validate(p,state,set(p.evidence_ids),p.tenant_id)
+
+def test_wrong_tenant_and_missing_evidence():
+    p=fixture()
+    assert 'tenant mismatch' in validate(p,{},set(),uuid4())
+    assert 'unknown evidence' in validate(p,{},set(),p.tenant_id)
+
+def test_approval_binding():
+    p=fixture(); actor=uuid4(); requester=uuid4()
+    a=ApprovalBinding(digest(p),p.tenant_id,actor,datetime.now(timezone.utc)+timedelta(minutes=1))
+    assert not approval_errors(p,a,requester,Role.APPROVER)
+    assert approval_errors(p,a,actor,Role.APPROVER)
+    assert approval_errors(p,a,requester,Role.ADMIN)
+    assert approval_errors(p.model_copy(update={'amount_minor':200}),a,requester,Role.APPROVER)
+
+def test_transitions():
+    assert allows_transition('payment','captured','refunded')
+    assert not allows_transition('payment','refunded','captured')
