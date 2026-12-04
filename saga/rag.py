@@ -39,17 +39,26 @@ def parse_document(raw: bytes, extension: str) -> str:
 
 def ingest(tenant, raw: bytes, extension: str):
     # Caller must authorize and execute in an isolated ingestion worker.
-    chunks=split_text(parse_document(raw,extension))
-    doc=uuid4(); model=os.getenv('EMBEDDING_MODEL','text-embedding-3-small')
-    vectors=[]
-    for i in range(0,len(chunks),32):
-        vectors.extend(embed(chunks[i:i+32]))
     import json
-    with transaction('control',tenant) as db:
-        db.execute(text("INSERT INTO documents(id,tenant_id,state,data) VALUES(:id,:t,'indexed',CAST(:d AS jsonb))"),{'id':doc,'t':tenant,'d':json.dumps({'sha256':hashlib.sha256(raw).hexdigest(),'model':model})})
-        for chunk,vector in zip(chunks,vectors,strict=True):
-            db.execute(text('INSERT INTO chunks(id,tenant_id,document_id,content,embedding,model) VALUES(:id,:t,:d,:c,CAST(:v AS vector),:m)'),{'id':uuid4(),'t':tenant,'d':doc,'c':chunk,'v':str(vector),'m':model})
+    content = parse_document(raw, extension)
+    doc = uuid4()
+    model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    with transaction("control", tenant) as db:
+        db.execute(text("INSERT INTO documents(id,tenant_id,state,data) VALUES(:id,:t,'indexed',CAST(:d AS jsonb))"),
+                   {"id": doc, "t": tenant, "d": json.dumps({"sha256": hashlib.sha256(raw).hexdigest(), "model": model})})
+        insert_chunks(db, tenant, doc, content)
     return doc
+
+
+def insert_chunks(db, tenant, document, content):
+    chunks = split_text(content)
+    model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    for offset in range(0, len(chunks), 32):
+        batch = chunks[offset:offset + 32]
+        for chunk, vector in zip(batch, embed(batch), strict=True):
+            db.execute(text("INSERT INTO chunks(id,tenant_id,document_id,content,embedding,model) "
+                            "VALUES(:id,:t,:d,:c,CAST(:v AS vector),:m)"),
+                       {"id": uuid4(), "t": tenant, "d": document, "c": chunk, "v": str(vector), "m": model})
 
 
 def retrieve(tenant, query: str, k=5):
