@@ -4,11 +4,13 @@ from sqlalchemy import text
 from saga.auth import identity, authorize
 from saga.db import transaction
 
+from saga.metrics import instrument
 from saga.session import router as session_router
 from saga.knowledge import router as knowledge_router
 
 app = FastAPI(title="SAGA-HEAL control plane")
 
+instrument(app, "control")
 app.include_router(session_router)
 app.include_router(knowledge_router)
 
