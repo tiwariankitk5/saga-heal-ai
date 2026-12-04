@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from saga.auth import authorize, identity
 from saga.db import engine, transaction
+from saga.providers import embedding_model
 from saga.rag import parse_document, retrieve
 
 router = APIRouter(prefix="/v1/tenants/{tenant}/knowledge")
@@ -74,9 +75,16 @@ def index_one(tenant):
         except Exception:
             state, metadata = "rejected", {"sha256": data["sha256"], "reason": "unreadable document"}
         else:
-            from saga.rag import insert_chunks
-            insert_chunks(db, tenant, row["id"], body)
-            state, metadata = "indexed", {"sha256": data["sha256"], "model": os.getenv("EMBEDDING_MODEL","text-embedding-3-small")}
+            from saga.providers import embedding_model
+from saga.rag import insert_chunks
+            try:
+                with db.begin_nested():
+                    insert_chunks(db, tenant, row["id"], body)
+            except (ValueError,RuntimeError,KeyError):
+                state, metadata = "deferred", dict(data, reason="Provider unavailable or request budget exceeded")
+            else:
+                state, metadata = "indexed", {"sha256": data["sha256"], "model": embedding_model(),
+                                              "name":data.get("name","uploaded document")}
         db.execute(text("UPDATE documents SET state=:s,data=CAST(:d AS jsonb) WHERE tenant_id=:t AND id=:id"),
                    {"t": tenant, "id": row["id"], "s": state, "d": json.dumps(metadata)})
         return True
@@ -85,7 +93,7 @@ def index_one(tenant):
 def run():
     import logging
     while True:
-        if not os.getenv("OPENAI_API_KEY"):
+        if not (os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY")):
             time.sleep(5)
             continue
         with engine("control").connect() as db:

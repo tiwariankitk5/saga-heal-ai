@@ -83,7 +83,11 @@ services:
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_FREE_TIER_CONFIRMED: ${GEMINI_FREE_TIER_CONFIRMED:-false}
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-gemini}
+      ALLOW_PAID_AI: ${ALLOW_PAID_AI:-false}
       TEMPORAL_ADDRESS: temporal:7233
       REDIS_URL: redis://redis:6379/0
       BROWSER_ORIGIN: http://localhost:3000
@@ -251,7 +255,11 @@ services:
     environment:
       CONTROL_DATABASE_URL: postgresql+psycopg://svc_control:${CONTROL_DB_PASSWORD:?run setup}@postgres/svc_control
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_FREE_TIER_CONFIRMED: ${GEMINI_FREE_TIER_CONFIRMED:-false}
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-gemini}
+      ALLOW_PAID_AI: ${ALLOW_PAID_AI:-false}
     depends_on:
       migrate: {condition: service_completed_successfully}
   web:
