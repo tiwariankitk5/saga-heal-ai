@@ -3,6 +3,7 @@ services:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run setup}
+      MIGRATION_PASSWORD: ${MIGRATION_PASSWORD:?run setup}
       TEMPORAL_PASSWORD: ${TEMPORAL_PASSWORD:?run setup}
       CONTROL_DB_PASSWORD: ${CONTROL_DB_PASSWORD:?run setup}
       ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD:?run setup}
@@ -52,6 +53,13 @@ services:
     volumes:
       - ./infra/realm.json:/opt/keycloak/data/import/realm.json:ro
     ports: ["127.0.0.1:8080:8080"]
+  migrate:
+    build: .
+    command: [python, scripts/migrate.py]
+    environment:
+      MIGRATION_PASSWORD: ${MIGRATION_PASSWORD:?run setup}
+    depends_on:
+      postgres: {condition: service_healthy}
   control:
     build: .
     command: [uvicorn, services.control.main:app, --no-access-log, --host, 0.0.0.0, --port, "8000"]
@@ -67,7 +75,7 @@ services:
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
     depends_on:
-      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8000:8000"]
   order:
     build: .
@@ -79,7 +87,7 @@ services:
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
     depends_on:
-      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8001:8000"]
   payment:
     build: .
@@ -91,7 +99,7 @@ services:
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
     depends_on:
-      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8002:8000"]
   inventory:
     build: .
@@ -103,7 +111,7 @@ services:
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
     depends_on:
-      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8003:8000"]
   shipping:
     build: .
@@ -115,7 +123,7 @@ services:
       OIDC_AUDIENCE: saga-heal
       OIDC_JWKS_URL: http://keycloak:8080/realms/saga-heal/protocol/openid-connect/certs
     depends_on:
-      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8004:8000"]
   ingestion:
     build: .
@@ -128,7 +136,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
     depends_on:
-      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
   web:
     build: ./web
     depends_on: [control]
