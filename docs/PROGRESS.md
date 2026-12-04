@@ -5,7 +5,7 @@ The supplied archive is baseline commit `8823a7b`. Its SHA-256 is `6ec6e9c9101ad
 | Phase | State | Implementation, evidence and outstanding work |
 |---|---|---|
 | 0 | Partial | Architecture decisions and threat model in b154f8d. Reconcile against master specification. |
-| 1 | Partial | Both dependency sets resolved. Compose syntax checked. Track clean startup below. |
+| 1 | Partial | Six baseline tests pass under the locked Python installation. Ten initial Compose services started; real Redis PONG, Temporal SERVING, Kafka topic list, pgvector 0.8.7, Keycloak discovery and five API liveness probes succeeded. See TEST_RESULTS.md for subsequent changes. |
 | 2 | Partial | Corrected invalid tenant policy SQL and split runtime credentials. Verify database grants, migrations, membership and isolation. |
 | 3 | Partial | Create/read and operation deduplication in baseline. Concurrency and recovery transitions need service-side proof. |
 | 4 | Partial | Outbox publisher exists. Consumer wiring, replay and coordination incomplete. |
