@@ -1,4 +1,5 @@
 import os
+import certifi
 from functools import lru_cache
 from contextlib import contextmanager
 from sqlalchemy import create_engine, text
@@ -10,6 +11,7 @@ def engine(service: str):
     connect_args = {"connect_timeout": 5}
     if production:
         connect_args["sslmode"] = "verify-full"
+        connect_args["sslrootcert"] = certifi.where()
     return create_engine(os.environ[service.upper()+"_DATABASE_URL"], pool_pre_ping=True,
                          pool_size=2 if production else 5, max_overflow=1 if production else 5,
                          pool_timeout=10, pool_recycle=300, connect_args=connect_args)
