@@ -83,7 +83,11 @@ def investigate(tenant: UUID, incident: UUID, claims=Depends(identity)):
         citations = result["diagnosis"]["evidence_ids"]
         facts = [r for r in rows if str(r["id"]) in citations and r["data"]["service"] == "payment"]
         record = facts[0]["data"]["snapshot"].get("response",{}) if len(facts)==1 else {}
-        if record.get("journey") == "payment_timeout" and record.get("state") == "captured":
+        from saga.safety import inventory_refund_evidence
+        rejected = [r for r in rows if str(r["id"]) in citations and r["data"]["service"] == "inventory"]
+        inventory_supported = len(facts) == 1 and len(rejected) == 1 and inventory_refund_evidence(
+            facts[0]["data"], rejected[0]["data"])
+        if record.get("state") == "captured" and (record.get("journey") == "payment_timeout" or inventory_supported):
             plan = Proposal(plan_id=uuid4(),tenant_id=tenant,incident_id=incident,saga_id=UUID(record["saga_id"]),
                 evidence_revision=facts[0]["data"]["revision"],proposed_action=Action.REFUND_CAPTURE,entity_id=UUID(record["id"]),
                 expected_version=record["version"],operation_id=uuid5(incident,"refund"),amount_minor=record["amount_minor"],

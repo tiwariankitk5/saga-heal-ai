@@ -43,6 +43,25 @@ def validate(plan: Proposal, state: dict, evidence_ids: set[UUID], tenant: UUID)
     return errors
 
 
+def inventory_refund_evidence(payment: dict, inventory: dict) -> bool:
+    """Require matching committed business evidence; never infer a failed reservation."""
+    p = payment.get("snapshot", {})
+    i = inventory.get("snapshot", {})
+    a, b = p.get("response", {}), i.get("response", {})
+    return (
+        payment.get("service") == "payment" and inventory.get("service") == "inventory"
+        and p.get("status") == i.get("status") == "committed"
+        and a.get("state") == "captured" and b.get("state") == "rejected"
+        and a.get("journey") == b.get("journey") == "normal"
+        and all(a.get(k) is not None and a[k] == b.get(k)
+                for k in ("saga_id", "order_id", "amount_minor", "currency"))
+        and all(payment.get(k) is not None and payment[k] == inventory.get(k)
+                for k in ("incident_id", "saga_id", "revision"))
+        and a.get("saga_id") == payment.get("saga_id")
+        and isinstance(a.get("amount_minor"), int) and a["amount_minor"] > 0
+    )
+
+
 def approval_errors(plan: Proposal, binding: ApprovalBinding, requester: UUID, role: Role,
                     now: datetime | None = None) -> list[str]:
     now = now or datetime.now(timezone.utc)

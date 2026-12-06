@@ -39,3 +39,21 @@ def test_missing_effect_parameters_fail_closed():
     for action, status in [(Action.REFUND_CAPTURE, "captured"), (Action.RELEASE_RESERVATION, "reserved")]:
         plan = p.model_copy(update={"proposed_action": action, "amount_minor": None})
         assert validate(plan, dict(state, state=status), set(p.evidence_ids), p.tenant_id)
+
+
+def test_inventory_refund_requires_matching_committed_evidence():
+    from copy import deepcopy
+    from saga.safety import inventory_refund_evidence
+    common = dict(incident_id=str(uuid4()), saga_id=str(uuid4()), revision=1)
+    effect = dict(saga_id=common['saga_id'], order_id=str(uuid4()), amount_minor=1250, currency='INR', journey='normal')
+    payment = dict(common, service='payment', snapshot=dict(status='committed', response=dict(effect, state='captured')))
+    inventory = dict(common, service='inventory', snapshot=dict(status='committed', response=dict(effect, state='rejected')))
+    assert inventory_refund_evidence(payment, inventory)
+    for field, value in [('order_id',str(uuid4())),('saga_id',str(uuid4())),('amount_minor',1251),('currency','USD'),('state','reserved'),('journey','payment_timeout')]:
+        bad = deepcopy(inventory)
+        bad['snapshot']['response'][field] = value
+        assert not inventory_refund_evidence(payment,bad)
+    for field, value in [('revision',2),('incident_id',str(uuid4()))]:
+        assert not inventory_refund_evidence(payment,dict(inventory,**{field:value}))
+    assert not inventory_refund_evidence(payment,{})
+    assert not inventory_refund_evidence(payment,dict(inventory,snapshot=dict(inventory['snapshot'],status='unknown')))

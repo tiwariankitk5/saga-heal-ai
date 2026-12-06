@@ -267,3 +267,40 @@ def test_inventory_rejection_evidence(account):
     assert sql('svc_control',f"SELECT count(*) FROM evidence WHERE tenant_id='{tenant}' AND data->>'saga_id'='{saga}' AND data->>'service'='payment' AND data->'snapshot'->'response'->>'state'='captured';") == '1'
     assert sql('svc_shipping',f"SELECT count(*) FROM records WHERE tenant_id='{tenant}' AND saga_id='{saga}';") == '0'
     assert sql('svc_control',f"SELECT count(*) FROM plans WHERE tenant_id='{tenant}' AND data->'proposal'->>'saga_id'='{saga}';") == '0'
+    incident = sql('svc_control',f"SELECT id FROM incidents WHERE tenant_id='{tenant}' AND data->>'saga_id'='{saga}';")
+    payment_fact = sql('svc_control',f"SELECT id FROM evidence WHERE tenant_id='{tenant}' AND data->>'saga_id'='{saga}' AND data->>'service'='payment';")
+    inventory_fact = sql('svc_control',f"SELECT id FROM evidence WHERE tenant_id='{tenant}' AND data->>'saga_id'='{saga}' AND data->>'service'='inventory';")
+    entity = sql('svc_payment',f"SELECT id FROM records WHERE tenant_id='{tenant}' AND saga_id='{saga}';")
+    control = f"http://localhost:8000/v1/tenants/{tenant}"
+    pay = f"http://localhost:8002/v1/tenants/{tenant}"
+    proposal = dict(plan_id=str(uuid4()), tenant_id=str(tenant), incident_id=incident,
+                    saga_id=str(saga), evidence_revision=1, proposed_action="REFUND_CAPTURE",
+                    entity_id=entity, expected_version=1, operation_id=str(uuid5(UUID(incident),"refund")),
+                    amount_minor=1250, evidence_ids=[payment_fact], reasoning_summary="Rejected stock reservation")
+    with httpx.Client(timeout=20) as api:
+        assert api.post(control+"/plans",json=proposal,headers=headers).status_code == 409
+        proposal["evidence_ids"].append(inventory_fact)
+        proposed = api.post(control+"/plans",json=proposal,headers=headers)
+        assert proposed.status_code == 201, proposed.text
+        pid = proposal["plan_id"]
+        url = control+"/plans/"+pid+"/approval"
+        params = {"plan_hash":proposed.json()["hash"]}
+        assert api.post(url,params=params,headers=headers).status_code == 403
+        with provision(tenant,"approver") as other:
+            approver = other[1]
+            assert api.post(url,params=params,headers=approver).status_code == 201
+            assert api.post(pay+"/grants/"+pid,headers=approver).status_code == 200
+            inside("payment", """
+import sys
+from uuid import UUID
+from concurrent.futures import ThreadPoolExecutor
+from saga.recovery import apply_grant
+tenant, plan = map(UUID,sys.argv[1:])
+with ThreadPoolExecutor(4) as pool:
+    results = list(pool.map(lambda _:apply_grant("payment",tenant,plan),range(4)))
+assert all(result==results[0] for result in results)
+assert results[0]["state"]=="refunded" and results[0]["version"]==2
+""",tenant,pid)
+        assert api.get(pay+"/records/"+entity,headers=headers).json()["state"] == "refunded"
+    assert sql('svc_payment',f"SELECT count(*) FROM outbox WHERE tenant_id='{tenant}' AND saga_id='{saga}' AND body->>'event_type'='PaymentRefunded';") == '1'
+    assert sql('svc_control',f"SELECT state FROM sagas WHERE tenant_id='{tenant}' AND id='{saga}';") == 'incident'

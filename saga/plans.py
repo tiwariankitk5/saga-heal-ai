@@ -34,6 +34,16 @@ def check_evidence(db, tenant, plan):
         record = snapshot.get("response",{})
         if data["service"] != SERVICES.get(plan.proposed_action) or record.get("id") != str(plan.entity_id):
             continue
+        if snapshot.get("status") != "committed":
+            raise HTTPException(409,"effect evidence not committed")
+        if plan.proposed_action == Action.REFUND_CAPTURE and (
+                incident["data"]["service"] == "inventory" or record.get("journey") == "normal"):
+            if incident["data"]["service"] != "inventory":
+                raise HTTPException(409,"normal journey requires inventory incident")
+            from saga.safety import inventory_refund_evidence
+            matches = [r for r in rows if inventory_refund_evidence(data,r["data"])]
+            if len(matches) != 1:
+                raise HTTPException(409,"matching inventory rejection evidence required")
         state = dict(record,id=plan.entity_id,tenant_id=tenant,saga_id=UUID(record["saga_id"]))
         errors = validate(plan,state,ids,tenant)
         if errors:
