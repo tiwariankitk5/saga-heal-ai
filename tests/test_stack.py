@@ -248,3 +248,21 @@ reject(stale)
 """,tenant,revoked,active,stale)
         assert api.get(pay+"/records/"+entity,headers=operator).json()["state"] == "refunded"
         assert sql("svc_payment",f"SELECT count(*) FROM outbox WHERE tenant_id='{tenant}' AND saga_id='{saga_id}' AND body->>'event_type'='PaymentRefunded';") == "1"
+
+
+def test_inventory_rejection_evidence(account):
+    from uuid import UUID, uuid5
+    from time import monotonic, sleep
+    tenant, headers, *_ = account
+    saga = uuid4()
+    body = dict(saga_id=str(saga), operation_id=str(uuid5(saga,'order')), correlation_id=str(saga), amount_minor=1250, sku='missing-'+str(saga), quantity=1, journey='normal')
+    response = httpx.post(f'http://localhost:8001/v1/tenants/{tenant}/records',json=body,headers=headers,timeout=20)
+    assert response.status_code == 201
+    deadline = monotonic()+45
+    while sql('svc_control',f"SELECT count(*) FROM evidence WHERE tenant_id='{tenant}' AND data->>'saga_id'='{saga}' AND data->>'service'='inventory' AND data->'snapshot'->'response'->>'state'='rejected';") != '1':
+        assert monotonic() < deadline, 'Inventory rejection evidence not projected'
+        sleep(1)
+    assert sql('svc_control',f"SELECT state FROM sagas WHERE tenant_id='{tenant}' AND id='{saga}';") == 'incident'
+    assert sql('svc_payment',f"SELECT state FROM records WHERE tenant_id='{tenant}' AND saga_id='{saga}';") == 'captured'
+    assert sql('svc_shipping',f"SELECT count(*) FROM records WHERE tenant_id='{tenant}' AND saga_id='{saga}';") == '0'
+    assert sql('svc_control',f"SELECT count(*) FROM plans WHERE tenant_id='{tenant}' AND data->'proposal'->>'saga_id'='{saga}';") == '0'

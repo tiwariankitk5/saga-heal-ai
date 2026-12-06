@@ -63,7 +63,12 @@ def project(event: Event):
                     "description":"Stock reservation rejected","operation_id":str(event.operation_id)}
             db.execute(text("INSERT INTO incidents(id,tenant_id,state,data) VALUES(:id,:t,'open',CAST(:d AS jsonb)) "
                             "ON CONFLICT DO NOTHING"),dict(args,id=event.event_id,d=json.dumps(info)))
-            db.execute(text("UPDATE sagas SET state='incident' WHERE tenant_id=:t AND id=:s"),args)
+            fact = dict(incident_id=str(event.event_id), service="inventory",
+                        operation_id=str(event.operation_id), saga_id=str(event.saga_id),
+                        revision=1, snapshot={"status":"committed","response":event.payload})
+            db.execute(text("INSERT INTO evidence(id,tenant_id,state,data) VALUES(:id,:t,'observed',CAST(:d AS jsonb)) "
+                            "ON CONFLICT DO NOTHING"),dict(args,d=json.dumps(fact)))
+            db.execute(text("UPDATE sagas SET state='incident' WHERE tenant_id=:t AND id=:s AND state='observed'"),args)
         elif event.event_type == "ShipmentCreated":
             db.execute(text("UPDATE sagas SET state='fulfilled' WHERE tenant_id=:t AND id=:s AND state='observed'"),args)
         elif event.event_type == "RecoveryVerified":
