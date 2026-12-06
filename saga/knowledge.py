@@ -78,7 +78,11 @@ def index_one(tenant):
             try:
                 with db.begin_nested():
                     insert_chunks(db, tenant, row["id"], body)
-            except (ValueError,RuntimeError,KeyError):
+            except (ValueError,RuntimeError,KeyError) as exc:
+                import logging
+                import re
+                match = re.search(r"HTTP (\d{3})", str(exc))
+                logging.getLogger(__name__).warning("Indexing deferred: %s; provider_http_status=%s", type(exc).__name__, match.group(1) if match else "unavailable")
                 state, metadata = "deferred", dict(data, reason="Provider unavailable or request budget exceeded")
             else:
                 state, metadata = "indexed", {"sha256": data["sha256"], "model": embedding_model(),
