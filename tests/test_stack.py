@@ -264,5 +264,6 @@ def test_inventory_rejection_evidence(account):
         sleep(1)
     assert sql('svc_control',f"SELECT state FROM sagas WHERE tenant_id='{tenant}' AND id='{saga}';") == 'incident'
     assert sql('svc_payment',f"SELECT state FROM records WHERE tenant_id='{tenant}' AND saga_id='{saga}';") == 'captured'
+    assert sql('svc_control',f"SELECT count(*) FROM evidence WHERE tenant_id='{tenant}' AND data->>'saga_id'='{saga}' AND data->>'service'='payment' AND data->'snapshot'->'response'->>'state'='captured';") == '1'
     assert sql('svc_shipping',f"SELECT count(*) FROM records WHERE tenant_id='{tenant}' AND saga_id='{saga}';") == '0'
     assert sql('svc_control',f"SELECT count(*) FROM plans WHERE tenant_id='{tenant}' AND data->'proposal'->>'saga_id'='{saga}';") == '0'

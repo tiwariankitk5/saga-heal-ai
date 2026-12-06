@@ -68,6 +68,22 @@ def project(event: Event):
                         revision=1, snapshot={"status":"committed","response":event.payload})
             db.execute(text("INSERT INTO evidence(id,tenant_id,state,data) VALUES(:id,:t,'observed',CAST(:d AS jsonb)) "
                             "ON CONFLICT DO NOTHING"),dict(args,d=json.dumps(fact)))
+            # The committed capture precedes inventory reservation in the same saga.
+            # Preserve historical evidence; execution must still revalidate live state.
+            captures = db.execute(text("SELECT body FROM event_receipts WHERE tenant_id=:t AND saga_id=:s "
+                "AND body->>'event_type'='PaymentCaptured' AND body->>'operation_id'=:op"),
+                dict(args,op=str(uuid5(event.saga_id,"payment")))).scalars().all()
+            if len(captures) == 1:
+                capture = Event.model_validate(captures[0])
+                payment = capture.payload
+                if (payment.get("state") == "captured" and payment.get("order_id") == event.payload.get("order_id")
+                        and payment.get("amount_minor") == event.payload.get("amount_minor")
+                        and payment.get("currency") == event.payload.get("currency")):
+                    fact = dict(incident_id=str(event.event_id),service="payment",
+                                operation_id=str(capture.operation_id),saga_id=str(event.saga_id),
+                                revision=1,snapshot={"status":"committed","response":payment})
+                    db.execute(text("INSERT INTO evidence(id,tenant_id,state,data) VALUES(:id,:t,'observed',CAST(:d AS jsonb)) "
+                                    "ON CONFLICT DO NOTHING"),dict(args,id=uuid5(event.event_id,"payment"),d=json.dumps(fact)))
             db.execute(text("UPDATE sagas SET state='incident' WHERE tenant_id=:t AND id=:s AND state='observed'"),args)
         elif event.event_type == "ShipmentCreated":
             db.execute(text("UPDATE sagas SET state='fulfilled' WHERE tenant_id=:t AND id=:s AND state='observed'"),args)
