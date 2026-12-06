@@ -62,6 +62,21 @@ def inventory_refund_evidence(payment: dict, inventory: dict) -> bool:
     )
 
 
+def inventory_cancellation_evidence(order: dict, refund: dict) -> bool:
+    o, p = order.get("snapshot",{}), refund.get("snapshot",{})
+    a, b = o.get("response",{}), p.get("response",{})
+    return (
+        order.get("service") == "order" and refund.get("service") == "payment"
+        and o.get("status") == "committed" and p.get("status") == "verified"
+        and a.get("state") == "pending" and b.get("state") == "refunded"
+        and a.get("journey") == b.get("journey") == "normal"
+        and a.get("id") is not None and a["id"] == b.get("order_id")
+        and all(a.get(k) is not None and a[k] == b.get(k) for k in ("saga_id","amount_minor","currency"))
+        and all(order.get(k) is not None and order[k] == refund.get(k) for k in ("incident_id","saga_id","revision"))
+        and a.get("saga_id") == order.get("saga_id")
+    )
+
+
 def approval_errors(plan: Proposal, binding: ApprovalBinding, requester: UUID, role: Role,
                     now: datetime | None = None) -> list[str]:
     now = now or datetime.now(timezone.utc)

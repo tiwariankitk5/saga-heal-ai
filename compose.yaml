@@ -243,7 +243,6 @@ services:
   order-recovery:
     image: saga-heal-api:local
     pull_policy: never
-    profiles: [recovery-verification]
     command: [python, -m, saga.recovery_worker]
     environment:
       RECOVERY_SERVICE: order

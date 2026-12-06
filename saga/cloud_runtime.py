@@ -20,11 +20,14 @@ def enqueue_recovery(tenant: UUID, plan: UUID, claims: dict):
     from saga.plans import binding
     from saga.recovery import register_binding
     data = binding(tenant, plan, claims)
-    register_binding("payment", tenant, plan, data)
+    from saga.plans import SERVICES
+    from saga.domain import Proposal
+    service = SERVICES[Proposal.model_validate(data["proposal"]).proposed_action]
+    register_binding(service, tenant, plan, data)
     with transaction("control", tenant) as db:
         db.execute(text("INSERT INTO recovery_attempts(id,tenant_id,state,data) "
-                        "VALUES(:p,:t,'queued',jsonb_build_object('attempts',0)) "
-                        "ON CONFLICT DO NOTHING"), {"p":plan,"t":tenant})
+                        "VALUES(:p,:t,'queued',jsonb_build_object('attempts',0,'service',CAST(:service AS text))) "
+                        "ON CONFLICT DO NOTHING"), {"p":plan,"t":tenant,"service":service})
 
 
 def recover_one(tenant):
@@ -40,8 +43,11 @@ def recover_one(tenant):
         plan = row["id"]
         args = {"p":plan,"t":tenant}
         try:
-            result = apply_grant("payment", tenant, plan)
-            if result != verify_effect("payment", tenant, plan):
+            service = row["data"].get("service", "payment")
+            if service not in {"payment", "order", "inventory"}:
+                raise ValueError("unsupported recovery service")
+            result = apply_grant(service, tenant, plan)
+            if result != verify_effect(service, tenant, plan):
                 raise ValueError("verification mismatch")
         except (ValueError, ApplicationError):
             state = "needs_review"

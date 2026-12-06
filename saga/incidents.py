@@ -19,6 +19,27 @@ from saga.investigation import graph
 router = APIRouter(prefix="/v1/tenants/{tenant}/incidents")
 
 
+@router.post("/{incident}/cancellation", status_code=201)
+def propose_cancellation(tenant: UUID, incident: UUID, claims=Depends(identity)):
+    from saga.safety import inventory_cancellation_evidence
+    with transaction("control",tenant) as db:
+        authorize(db,claims,tenant,"propose")
+        rows = db.execute(text("SELECT id,data FROM evidence WHERE tenant_id=:t AND id=ANY(:ids)"),
+                          {"t":tenant,"ids":[uuid5(incident,"order"),uuid5(incident,"verified_refund")]}).mappings().all()
+    facts = {r["id"]:r["data"] for r in rows}
+    order = facts.get(uuid5(incident,"order"),{})
+    refund = facts.get(uuid5(incident,"verified_refund"),{})
+    if not inventory_cancellation_evidence(order,refund):
+        raise HTTPException(409,"verified refund and matching order required")
+    record = order["snapshot"]["response"]
+    plan = Proposal(plan_id=uuid5(incident,"cancel-plan"),tenant_id=tenant,incident_id=incident,
+        saga_id=UUID(record["saga_id"]),evidence_revision=order["revision"],proposed_action=Action.CANCEL_ORDER,
+        entity_id=UUID(record["id"]),expected_version=record["version"],operation_id=uuid5(incident,"cancel"),
+        evidence_ids=[uuid5(incident,"order"),uuid5(incident,"verified_refund")],
+        reasoning_summary="Cancel pending order after verified inventory-failure refund")
+    return propose(tenant,plan,claims)
+
+
 class Report(BaseModel):
     saga_id: UUID
     operation_id: UUID

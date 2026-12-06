@@ -42,8 +42,16 @@ def verify_effect(service: str, tenant: UUID, plan: UUID) -> dict:
         grant = db.execute(text("SELECT proposal FROM recovery_grants WHERE tenant_id=:t AND plan_id=:p"),
                            {"t":tenant,"p":plan}).scalar_one()
         proposal = Proposal.model_validate(grant)
-        if result.get("journey") == "payment_timeout" and result["state"] == "refunded":
-            event = Event(event_id=uuid5(plan,"verified"),event_type="RecoveryVerified",tenant_id=tenant,
+        event_type = None
+        if service == "payment" and result["state"] == "refunded":
+            if result.get("journey") == "payment_timeout":
+                event_type = "RecoveryVerified"
+            elif result.get("journey") == "normal":
+                event_type = "InventoryRefundVerified"
+        elif service == "order" and result["state"] == "cancelled" and result.get("journey") == "normal":
+            event_type = "InventoryCancellationVerified"
+        if event_type:
+            event = Event(event_id=uuid5(plan,"verified"),event_type=event_type,tenant_id=tenant,
                           saga_id=proposal.saga_id,correlation_id=proposal.incident_id,
                           operation_id=proposal.operation_id,entity_version=result["version"],payload=result)
             db.execute(text("INSERT INTO outbox(id,tenant_id,saga_id,body) VALUES(:id,:t,:s,CAST(:b AS jsonb)) "

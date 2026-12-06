@@ -135,6 +135,12 @@ class Consent(BaseModel):
     plan_hash: str = Field(pattern="^[a-f0-9]{64}$")
 
 
+@router.post("/cancellation/{incident}",status_code=201)
+def cancellation(tenant: UUID, incident: UUID, request: Request):
+    from saga.incidents import propose_cancellation
+    return propose_cancellation(tenant,incident,browser_action(request))
+
+
 @router.post("/recover/{plan_id}",status_code=202)
 async def recover(tenant: UUID, plan_id: UUID, body: Consent, request: Request):
     claims = browser_action(request)
@@ -144,23 +150,25 @@ async def recover(tenant: UUID, plan_id: UUID, body: Consent, request: Request):
         authorize(db,claims,tenant,"approve")
         action = db.execute(text("SELECT data->'proposal'->>'proposed_action' FROM plans WHERE tenant_id=:t AND id=:id"),
                             {"t":tenant,"id":plan_id}).scalar_one_or_none()
-        if action != "REFUND_CAPTURE":
+        if action not in {"REFUND_CAPTURE", "CANCEL_ORDER"}:
             raise HTTPException(409,"unsupported showcase recovery")
+    service = "order" if action == "CANCEL_ORDER" else "payment"
+    prefix = "cancel" if service == "order" else "refund"
     approve(tenant,plan_id,body.plan_hash,claims)
     from saga.cloud_runtime import enabled, enqueue_recovery
     if enabled():
         from starlette.concurrency import run_in_threadpool
         await run_in_threadpool(enqueue_recovery,tenant,plan_id,claims)
-        return {"workflow_id":f"refund-{tenant}-{plan_id}","state":"submitted"}
+        return {"workflow_id":f"{prefix}-{tenant}-{plan_id}","state":"submitted"}
     async with httpx.AsyncClient(timeout=8) as api:
-        registered = await api.post(f"http://payment:8000/v1/tenants/{tenant}/grants/{plan_id}",headers=headers)
+        registered = await api.post(f"http://{service}:8000/v1/tenants/{tenant}/grants/{plan_id}",headers=headers)
     if registered.status_code != 200:
         raise HTTPException(registered.status_code,"grant registration failed")
     client = await Client.connect(os.environ["TEMPORAL_ADDRESS"])
-    wid = f"refund-{tenant}-{plan_id}"
+    wid = f"{prefix}-{tenant}-{plan_id}"
     try:
         await client.start_workflow(RecoverApprovedOperation.run,{"tenant_id":str(tenant),"plan_id":str(plan_id)},
-            id=wid,task_queue="approved-payment",id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE)
+            id=wid,task_queue="approved-"+service,id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE)
     except WorkflowAlreadyStartedError:
         pass
     return {"workflow_id":wid,"state":"submitted"}

@@ -36,6 +36,14 @@ def check_evidence(db, tenant, plan):
             continue
         if snapshot.get("status") != "committed":
             raise HTTPException(409,"effect evidence not committed")
+        if plan.proposed_action == Action.CANCEL_ORDER:
+            from saga.safety import inventory_cancellation_evidence
+            from uuid import uuid5
+            if (incident["data"]["service"] != "inventory"
+                    or plan.operation_id != uuid5(plan.incident_id,"cancel")
+                    or not any(r["id"] == uuid5(plan.incident_id,"verified_refund")
+                               and inventory_cancellation_evidence(data,r["data"]) for r in rows)):
+                raise HTTPException(409,"matching verified inventory refund required")
         if plan.proposed_action == Action.REFUND_CAPTURE and (
                 incident["data"]["service"] == "inventory" or record.get("journey") == "normal"):
             if incident["data"]["service"] != "inventory":

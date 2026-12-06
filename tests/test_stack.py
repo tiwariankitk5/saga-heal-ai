@@ -96,6 +96,10 @@ def provision(tenant, role):
             result.raise_for_status()
             yield tenant, {"Authorization":"Bearer "+result.json()["access_token"]}, username, password
     finally:
+        with httpx.Client() as client:
+            renewed = client.send(admin.request)
+            renewed.raise_for_status()
+            headers["Authorization"] = "Bearer " + renewed.json()["access_token"]
         httpx.delete(endpoint+"/"+subject,headers=headers).raise_for_status()
         sql("svc_control",f"DELETE FROM memberships WHERE tenant_id='{tenant}' AND subject='{subject}';")
 
@@ -304,3 +308,51 @@ assert results[0]["state"]=="refunded" and results[0]["version"]==2
         assert api.get(pay+"/records/"+entity,headers=headers).json()["state"] == "refunded"
     assert sql('svc_payment',f"SELECT count(*) FROM outbox WHERE tenant_id='{tenant}' AND saga_id='{saga}' AND body->>'event_type'='PaymentRefunded';") == '1'
     assert sql('svc_control',f"SELECT state FROM sagas WHERE tenant_id='{tenant}' AND id='{saga}';") == 'incident'
+    cancel_url = control+"/incidents/"+incident+"/cancellation"
+    assert httpx.post(cancel_url,headers=headers).status_code == 409
+    inside("payment", """
+import sys
+from uuid import UUID
+from saga.recovery_worker import verify_effect
+assert verify_effect("payment", *map(UUID,sys.argv[1:]))["state"] == "refunded"
+""",tenant,pid)
+    deadline = monotonic()+45
+    while sql('svc_control',f"SELECT count(*) FROM evidence WHERE tenant_id='{tenant}' AND data->>'incident_id'='{incident}' AND data->'snapshot'->>'status'='verified';") != '1':
+        assert monotonic() < deadline
+        sleep(1)
+    assert sql('svc_control',f"SELECT state FROM sagas WHERE tenant_id='{tenant}' AND id='{saga}';") == 'incident'
+    order_url = f"http://localhost:8001/v1/tenants/{tenant}"
+    with provision(tenant,"approver") as other, httpx.Client(timeout=20) as api:
+        approver = other[1]
+        assert api.post(cancel_url,headers=approver).status_code == 403
+        cancellation = api.post(cancel_url,headers=headers)
+        assert cancellation.status_code == 201, cancellation.text
+        plan = cancellation.json()
+        cancel_id = plan["plan_id"]
+        assert api.post(cancel_url,headers=headers).json() == plan
+        approval_url = control+"/plans/"+cancel_id+"/approval"
+        params = {"plan_hash":plan["hash"]}
+        assert api.post(approval_url,params=params,headers=headers).status_code == 403
+        assert api.post(order_url+"/grants/"+cancel_id,headers=approver).status_code == 403
+        assert api.post(approval_url,params=params,headers=approver).status_code == 201
+        assert api.post(order_url+"/grants/"+cancel_id,headers=approver).status_code == 200
+        inside("order", """
+import sys
+from uuid import UUID
+from concurrent.futures import ThreadPoolExecutor
+from saga.recovery import apply_grant
+from saga.recovery_worker import verify_effect
+tenant, plan = map(UUID,sys.argv[1:])
+with ThreadPoolExecutor(4) as pool:
+    results = list(pool.map(lambda _:apply_grant("order",tenant,plan),range(4)))
+assert all(r == results[0] for r in results)
+assert results[0]["state"] == "cancelled"
+assert verify_effect("order",tenant,plan) == results[0]
+""",tenant,cancel_id)
+    deadline = monotonic()+45
+    while sql('svc_control',f"SELECT state FROM sagas WHERE tenant_id='{tenant}' AND id='{saga}';") != 'recovered':
+        assert monotonic() < deadline
+        sleep(1)
+    assert sql('svc_control',f"SELECT state FROM incidents WHERE tenant_id='{tenant}' AND id='{incident}';") == 'resolved'
+    assert sql('svc_order',f"SELECT state FROM records WHERE tenant_id='{tenant}' AND saga_id='{saga}';") == 'cancelled'
+    assert sql('svc_order',f"SELECT count(*) FROM outbox WHERE tenant_id='{tenant}' AND saga_id='{saga}' AND body->>'event_type'='OrderCancelled';") == '1'

@@ -17,6 +17,7 @@ from saga.recovery import EFFECTS
 SOURCES = {event: service for service, (_, event) in INITIAL.items()}
 SOURCES.update({event: service for service, _, event in EFFECTS.values()})
 SOURCES.update(PaymentOutcomeUnknown='payment', CaptureReconciled='payment', RecoveryVerified='payment', InventoryRejected='inventory')
+SOURCES.update(InventoryRefundVerified='payment', InventoryCancellationVerified='order')
 TOPIC = "saga.domain.v1"
 DLQ = "saga.domain.dead.v1"
 
@@ -87,6 +88,37 @@ def project(event: Event):
             db.execute(text("UPDATE sagas SET state='incident' WHERE tenant_id=:t AND id=:s AND state='observed'"),args)
         elif event.event_type == "ShipmentCreated":
             db.execute(text("UPDATE sagas SET state='fulfilled' WHERE tenant_id=:t AND id=:s AND state='observed'"),args)
+        elif event.event_type in {"InventoryRefundVerified", "InventoryCancellationVerified"}:
+            incident = db.execute(text("SELECT data FROM incidents WHERE tenant_id=:t AND id=:id AND state='open' FOR UPDATE"),
+                                  dict(args,id=event.correlation_id)).scalar_one_or_none()
+            if not incident or incident["service"] != "inventory" or incident["saga_id"] != str(event.saga_id):
+                raise ValueError("verification incident mismatch")
+            if event.event_type == "InventoryRefundVerified":
+                orders = db.execute(text("SELECT body FROM event_receipts WHERE tenant_id=:t AND saga_id=:s "
+                    "AND body->>'event_type'='OrderCreated' AND body->>'operation_id'=:op"),
+                    dict(args,op=str(uuid5(event.saga_id,"order")))).scalars().all()
+                if len(orders) != 1:
+                    raise ValueError("missing original order")
+                original = Event.model_validate(orders[0])
+                if original.payload["id"] != event.payload.get("order_id"):
+                    raise ValueError("refund order mismatch")
+                for name, owner, receipt in (("verified_refund","payment",event),("order","order",original)):
+                    fact = dict(incident_id=str(event.correlation_id),service=owner,
+                                operation_id=str(receipt.operation_id),saga_id=str(event.saga_id),
+                                revision=incident["revision"],snapshot={"status":"verified" if owner=="payment" else "committed",
+                                "response":receipt.payload})
+                    db.execute(text("INSERT INTO evidence(id,tenant_id,state,data) VALUES(:id,:t,'observed',CAST(:d AS jsonb)) "
+                                    "ON CONFLICT DO NOTHING"),dict(args,id=uuid5(event.correlation_id,name),d=json.dumps(fact)))
+            else:
+                refund = db.execute(text("SELECT data FROM evidence WHERE tenant_id=:t AND id=:id"),
+                                    dict(args,id=uuid5(event.correlation_id,"verified_refund"))).scalar_one_or_none()
+                if not refund or refund["snapshot"]["response"].get("order_id") != event.payload.get("id"):
+                    raise ValueError("verified refund missing")
+                if event.payload.get("state") != "cancelled" or refund["snapshot"]["response"].get("state") != "refunded":
+                    raise ValueError("compensation state mismatch")
+                db.execute(text("UPDATE sagas SET state='recovered' WHERE tenant_id=:t AND id=:s AND state='incident'"),args)
+                db.execute(text("UPDATE incidents SET state='resolved' WHERE tenant_id=:t AND id=:id"),
+                           dict(args,id=event.correlation_id))
         elif event.event_type == "RecoveryVerified":
             db.execute(text("UPDATE sagas SET state='recovered' WHERE tenant_id=:t AND id=:s"),args)
             db.execute(text("UPDATE incidents SET state='resolved' WHERE tenant_id=:t AND id=:id"),
