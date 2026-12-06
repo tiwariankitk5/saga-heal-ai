@@ -2,6 +2,7 @@
 import logging
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from uuid import UUID
 
@@ -10,6 +11,26 @@ from sqlalchemy import text
 from saga.db import engine, transaction
 
 log = logging.getLogger(__name__)
+_health = {}
+_health_lock = threading.Lock()
+
+
+def heartbeat(name):
+    with _health_lock:
+        _health[name] = (time.monotonic(), "ready")
+
+
+def worker_health():
+    names = ("kafka-order", "kafka-payment", "kafka-inventory", "kafka-shipping", "kafka-projection", "recovery-worker")
+    with _health_lock:
+        return {name: (state if time.monotonic() - stamp < 60 else "stalled")
+                for name in names for stamp, state in [_health.get(name, (time.monotonic(), "starting"))]}
+
+
+def worker_failure(name, exc):
+    with _health_lock:
+        _health[name] = (time.monotonic(), "degraded")
+    log.warning("Worker %s failed (%s); retrying", name, type(exc).__name__)
 
 
 def enabled():
@@ -73,8 +94,9 @@ def worker(stop):
                     break
                 recover_one(tenant)
                 index_one(tenant)
-        except Exception:
-            log.warning("Cloud worker cycle failed; retrying")
+            heartbeat("recovery-worker")
+        except Exception as exc:
+            worker_failure("recovery-worker", exc)
         stop.wait(5)
 
 
@@ -83,8 +105,8 @@ def supervise(stop, target, *args):
     while not stop.is_set():
         try:
             target(*args, stop=stop)
-        except Exception:
-            log.warning("Kafka worker unavailable; retrying")
+        except Exception as exc:
+            worker_failure(threading.current_thread().name, exc)
             stop.wait(delay)
             delay = min(delay * 2, 60)
         else:

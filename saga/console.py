@@ -44,6 +44,9 @@ async def observability(tenant: UUID, request: Request):
                     "created_at": datetime.now(timezone.utc).isoformat()}
         rows = await asyncio.gather(*(asyncio.to_thread(probe_db, name)
                                      for name in ("control", "order", "payment", "inventory", "shipping")))
+        from saga.cloud_runtime import worker_health
+        rows.extend({"id": name, "state": state, "created_at": datetime.now(timezone.utc).isoformat()}
+                    for name, state in worker_health().items())
         return JSONResponse(rows, headers={"Cache-Control": "no-store"})
     async with httpx.AsyncClient(timeout=2) as client:
         async def probe(service):

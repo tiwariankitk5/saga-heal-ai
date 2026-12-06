@@ -148,6 +148,7 @@ def advance(service, event):
 
 
 def publish_forever(service, stop=None):
+    from saga.cloud_runtime import heartbeat
     consumer = Consumer({**kafka_config(os.environ["KAFKA_BOOTSTRAP_SERVERS"]),"group.id":"saga-step-"+service,
                          "auto.offset.reset":"earliest","enable.auto.commit":False,"enable.auto.offset.store":False})
     consumer.subscribe([TOPIC])
@@ -162,6 +163,8 @@ def publish_forever(service, stop=None):
                 next_publish = time.monotonic()+0.5
             msg = consumer.poll(0.25)
             if msg is None:
+                if consumer.assignment():
+                    heartbeat("kafka-" + service)
                 continue
             if msg.error():
                 raise RuntimeError(str(msg.error()))
@@ -173,11 +176,13 @@ def publish_forever(service, stop=None):
                 continue
             advance(service,event)
             consumer.commit(message=msg,asynchronous=False)
+            heartbeat("kafka-" + service)
     finally:
         consumer.close()
 
 
 def consume_forever(stop=None):
+    from saga.cloud_runtime import heartbeat
     bootstrap = os.environ["KAFKA_BOOTSTRAP_SERVERS"]
     consumer = Consumer({**kafka_config(bootstrap),"group.id":"saga-projection-v1","auto.offset.reset":"earliest",
                          "enable.auto.commit":False,"enable.auto.offset.store":False})
@@ -187,6 +192,8 @@ def consume_forever(stop=None):
         while stop is None or not stop.is_set():
             message = consumer.poll(1)
             if message is None:
+                if consumer.assignment():
+                    heartbeat("kafka-projection")
                 continue
             if message.error():
                 raise RuntimeError(str(message.error()))
@@ -201,6 +208,7 @@ def consume_forever(stop=None):
                 if producer.flush(12) or errors:
                     raise RuntimeError("dead-letter delivery failed")
             consumer.commit(message=message,asynchronous=False)
+            heartbeat("kafka-projection")
     finally:
         consumer.close()
 
