@@ -84,6 +84,9 @@ def callback(request: Request, code: str, state: str):
         raise HTTPException(401, "token expired")
     sid = secrets.token_urlsafe(32)
     store().setex("session:"+sid, ttl, token)
+    previous = request.cookies.get("saga_session")
+    if previous and previous != sid:
+        store().delete("session:"+previous)
     result = RedirectResponse(origin()+"/", status_code=303)
     cookie(result, "saga_session", sid, ttl)
     cookie(result, "saga_login", "", 0)
