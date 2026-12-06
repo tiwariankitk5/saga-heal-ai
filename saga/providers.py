@@ -54,6 +54,25 @@ def gemini(method, payload):
         if response.status_code == 200:
             return response.json()
         if response.status_code not in {429,502,503,504}:
+            import logging
+            try:
+                error = response.json().get("error", {})
+                message = str(error.get("message", "")).lower()
+                reasons = {d.get("reason") for d in error.get("details", []) if isinstance(d, dict) and isinstance(d.get("reason"), str)}
+                category = "other"
+                if "API_KEY_INVALID" in reasons or "api key not valid" in message or "api key expired" in message:
+                    category = "invalid_api_key"
+                elif "location" in message or "region" in message or "country" in message:
+                    category = "location_restriction"
+                elif "billing" in message or "free tier" in message:
+                    category = "billing_restriction"
+                elif "model" in message:
+                    category = "model_or_request"
+                elif "permission" in message or "denied" in message:
+                    category = "permission_denied"
+                logging.getLogger(__name__).warning("Gemini rejection: HTTP %s category=%s", response.status_code, category)
+            except (ValueError, TypeError, AttributeError):
+                pass
             raise RuntimeError(f"Gemini request rejected (HTTP {response.status_code})")
         delay = retry_delay(response.headers.get("retry-after"),attempt)
         if attempt or delay > 4:
