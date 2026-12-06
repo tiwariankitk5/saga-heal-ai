@@ -65,7 +65,7 @@ class OrderInput(BaseModel):
     sku: str = Field(min_length=1,max_length=100)
     amount_minor: int = Field(gt=0,le=100000000)
     quantity: int = Field(ge=1,le=10000)
-    journey: Literal["normal","payment_timeout"]
+    journey: Literal["normal","payment_timeout","inventory_failure"]
 
 
 def browser_action(request: Request):

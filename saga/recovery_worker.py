@@ -46,9 +46,9 @@ def verify_effect(service: str, tenant: UUID, plan: UUID) -> dict:
         if service == "payment" and result["state"] == "refunded":
             if result.get("journey") == "payment_timeout":
                 event_type = "RecoveryVerified"
-            elif result.get("journey") == "normal":
+            elif result.get("journey") in {"normal", "inventory_failure"}:
                 event_type = "InventoryRefundVerified"
-        elif service == "order" and result["state"] == "cancelled" and result.get("journey") == "normal":
+        elif service == "order" and result["state"] == "cancelled" and result.get("journey") in {"normal", "inventory_failure"}:
             event_type = "InventoryCancellationVerified"
         if event_type:
             event = Event(event_id=uuid5(plan,"verified"),event_type=event_type,tenant_id=tenant,

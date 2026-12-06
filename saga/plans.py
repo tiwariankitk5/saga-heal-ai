@@ -45,7 +45,7 @@ def check_evidence(db, tenant, plan):
                                and inventory_cancellation_evidence(data,r["data"]) for r in rows)):
                 raise HTTPException(409,"matching verified inventory refund required")
         if plan.proposed_action == Action.REFUND_CAPTURE and (
-                incident["data"]["service"] == "inventory" or record.get("journey") == "normal"):
+                incident["data"]["service"] == "inventory" or record.get("journey") in {"normal", "inventory_failure"}):
             if incident["data"]["service"] != "inventory":
                 raise HTTPException(409,"normal journey requires inventory incident")
             from saga.safety import inventory_refund_evidence

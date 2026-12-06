@@ -52,7 +52,7 @@ def inventory_refund_evidence(payment: dict, inventory: dict) -> bool:
         payment.get("service") == "payment" and inventory.get("service") == "inventory"
         and p.get("status") == i.get("status") == "committed"
         and a.get("state") == "captured" and b.get("state") == "rejected"
-        and a.get("journey") == b.get("journey") == "normal"
+        and a.get("journey") == b.get("journey") and a.get("journey") in {"normal", "inventory_failure"}
         and all(a.get(k) is not None and a[k] == b.get(k)
                 for k in ("saga_id", "order_id", "amount_minor", "currency"))
         and all(payment.get(k) is not None and payment[k] == inventory.get(k)
@@ -69,7 +69,7 @@ def inventory_cancellation_evidence(order: dict, refund: dict) -> bool:
         order.get("service") == "order" and refund.get("service") == "payment"
         and o.get("status") == "committed" and p.get("status") == "verified"
         and a.get("state") == "pending" and b.get("state") == "refunded"
-        and a.get("journey") == b.get("journey") == "normal"
+        and a.get("journey") == b.get("journey") and a.get("journey") in {"normal", "inventory_failure"}
         and a.get("id") is not None and a["id"] == b.get("order_id")
         and all(a.get(k) is not None and a[k] == b.get(k) for k in ("saga_id","amount_minor","currency"))
         and all(order.get(k) is not None and order[k] == refund.get(k) for k in ("incident_id","saga_id","revision"))

@@ -5,7 +5,7 @@ type Tenant = {id:string;name:string;role:string};
 type Entry = {id:string;state:string;created_at:string};
 type Fact = {id:string;data:{service:string;snapshot:{status:string;response?:{state:string;amount_minor:number;currency:string;version:number}}}};
 type Plan = {id:string;data:{hash:string;proposal:{proposed_action:string;amount_minor:number;entity_id:string;expected_version:number;reasoning_summary:string}}};
-type Timeline = {state:string;role:string;indexed:number;events:{event_id:string;event_type:string;occurred_at:string;payload?:{state?:string;amount_minor?:number;currency?:string;version?:number}}[];
+type Timeline = {state:string;role:string;indexed:number;events:{event_id:string;event_type:string;occurred_at:string;payload?:{state?:string;amount_minor?:number;currency?:string;version?:number;sku?:string;quantity?:number;journey?:string}}[];
   incidents:{id:string;state:string;data:{description:string}}[];evidence:Fact[];plans:Plan[];approvals?:{id:string;state:string;created_at:string;data:{hash:string;approver:{issuer:string;subject:string};expires_at:string}}[];
   investigations:{id:string;state:string;data:{diagnosis?:{root_cause_hypothesis:string;evidence_ids:string[];runbook_ids:string[]};error?:string;
     runbooks:{id:string;content:string}[]}}[]};
@@ -53,6 +53,7 @@ export default function Home(){
     catch(e){setNotice((e as Error).message);}finally{setBusy(false);}}
   const incident=timeline?.incidents[0],study=timeline?.investigations[0],plan=timeline?.plans[0];
   const events=timeline?.events||[], has=(name:string)=>events.some(e=>e.event_type===name);
+  const submittedOrder=events.find(e=>e.event_type==="OrderCreated")?.payload;
   const verified=events.find(e=>e.event_type==="RecoveryVerified"||e.event_type==="InventoryRefundVerified");
   const cancelled=has("InventoryCancellationVerified"), inventoryFailure=has("InventoryRejected");
   const capture=timeline?.evidence.find(f=>f.data.service==="payment"&&f.data.snapshot.response?.state==="captured")?.data.snapshot.response;
@@ -75,9 +76,10 @@ export default function Home(){
       {role==="operator"&&<section><h2>Create an order</h2><form className="order" onSubmit={submitOrder}>
         <label>Stock item<input name="sku" required defaultValue="DEMO-BOOK"/></label><label>Amount in paise<input name="amount" type="number" min="1" max="100000000" required defaultValue="12500"/></label>
         <label>Quantity<input name="quantity" type="number" min="1" max="10000" required defaultValue="1"/></label><label>Execution scenario<select name="scenario" defaultValue="payment_timeout">
-          <option value="payment_timeout">Lose payment acknowledgement</option><option value="normal">Fulfill normally</option></select></label><button className="primary" disabled={connection!=="ready"||busy}>Create order</button></form></section>}
+          <option value="payment_timeout">Lose payment acknowledgement</option><option value="normal">Fulfill normally</option><option value="inventory_failure">Simulate insufficient inventory</option></select></label><button className="primary" disabled={connection!=="ready"||busy}>Create order</button></form></section>}
       {saga?<>{timeline&&<section className="journey-summary"><div className="eyebrow">TRANSACTION INTELLIGENCE / SIMULATED ENVIRONMENT</div><div className="heading"><h2>{verified?"Recovery verified":timeline.state==="fulfilled"?"Order fulfilled":"Distributed transaction"}</h2><span className={"status "+(timeline.state==="incident"?"warning":"")}>{pretty(timeline.state)}</span></div>
           <p className="muted">Service progression derived from committed events, not estimated health.</p>
+          {submittedOrder&&<p>Stock item: <code>{submittedOrder.sku}</code> · Quantity: {submittedOrder.quantity} · Amount: {submittedOrder.amount_minor!==undefined?money(submittedOrder.amount_minor,submittedOrder.currency):"Unknown"} · Scenario: {pretty(submittedOrder.journey||"unspecified")}</p>}
           <div className="service-flow">{stages.map((s,i)=><div key={s.name} className={"service-step "+s.kind}><span className="step-number">0{i+1}</span><b>{s.name}</b><small>{s.detail}</small></div>)}</div>
           {verified&&capture&&<div className="recovery-result"><div><span className="eyebrow">HISTORICAL CAPTURE</span><h3>{money(capture.amount_minor,capture.currency)}</h3><p>Captured · v{capture.version}</p></div><span className="result-arrow">→</span><div><span className="eyebrow">VERIFIED RECOVERY EVENT</span><h3>{verified.payload?.amount_minor!==undefined?money(verified.payload.amount_minor,verified.payload.currency):"Refund confirmed"}</h3><p>{pretty(verified.payload?.state||"recovered")} {verified.payload?.version!==undefined?"· v"+verified.payload.version:""}</p></div></div>}
         </section>}<section><div className="heading"><div><h2>Execution timeline</h2><code>{saga}</code></div><span className="status">{timeline?.state||"Loading"}</span></div>

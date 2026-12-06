@@ -19,7 +19,7 @@ class Create(BaseModel):
     order_id: UUID | None = None
     amount_minor: int = Field(default=0, ge=0)
     currency: str = Field(default="INR", pattern="^[A-Z]{3}$")
-    journey: Literal["normal","payment_timeout"] | None = None
+    journey: Literal["normal","payment_timeout","inventory_failure"] | None = None
     sku: str = Field(default="", max_length=100)
     quantity: int = Field(default=1, gt=0, le=10000)
 
@@ -49,7 +49,8 @@ def create_record(service: str, tenant: UUID, body: Create):
             return existing["response"]
         state, event_type = INITIAL[service]
         if service == "inventory":
-            stock = db.execute(text("UPDATE stock SET available=available-:q WHERE tenant_id=:t AND sku=:s AND available>=:q RETURNING available"),
+            # Explicit showcase failure never consumes stock.
+            stock = None if body.journey == "inventory_failure" else db.execute(text("UPDATE stock SET available=available-:q WHERE tenant_id=:t AND sku=:s AND available>=:q RETURNING available"),
                                {"q":body.quantity,"t":tenant,"s":body.sku}).first()
             if stock is None:
                 if not body.journey:

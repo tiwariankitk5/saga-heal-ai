@@ -259,7 +259,7 @@ def test_inventory_rejection_evidence(account):
     from time import monotonic, sleep
     tenant, headers, *_ = account
     saga = uuid4()
-    body = dict(saga_id=str(saga), operation_id=str(uuid5(saga,'order')), correlation_id=str(saga), amount_minor=1250, sku='missing-'+str(saga), quantity=1, journey='normal')
+    body = dict(saga_id=str(saga), operation_id=str(uuid5(saga,'order')), correlation_id=str(saga), amount_minor=1250, sku='DEMO-BOOK', quantity=1, journey='inventory_failure')
     response = httpx.post(f'http://localhost:8001/v1/tenants/{tenant}/records',json=body,headers=headers,timeout=20)
     assert response.status_code == 201
     deadline = monotonic()+45
